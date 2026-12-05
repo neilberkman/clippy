@@ -3,8 +3,10 @@ package clippy
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/neilberkman/clippy/pkg/clipboard"
@@ -286,6 +288,47 @@ func TestConvertImageFormat(t *testing.T) {
 	_, err = convertImageFormat([]byte("fake image"), ".bmp")
 	if err == nil {
 		t.Error("Expected error for unsupported format")
+	}
+}
+
+func TestCleanupTempFilesPreservesCopiedFiles(t *testing.T) {
+	tempDir := t.TempDir()
+	activePaths := []string{
+		filepath.Join(tempDir, "clippy-active one.txt"),
+		filepath.Join(tempDir, "clippy-active #2.txt"),
+	}
+	stalePath := filepath.Join(tempDir, "clippy-stale.txt")
+	oldTime := time.Now().Add(-10 * time.Minute)
+	for _, path := range append(activePaths, stalePath) {
+		if err := os.WriteFile(path, []byte("test"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := CopyMultiple(activePaths); err != nil {
+		t.Fatal(err)
+	}
+	CleanupTempFiles(tempDir, false)
+	for _, path := range activePaths {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("cleanup removed a copied file: %v", err)
+		}
+	}
+	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
+		t.Errorf("expected stale file to be removed, got %v", err)
+	}
+
+	if err := ClearClipboard(); err != nil {
+		t.Fatal(err)
+	}
+	CleanupTempFiles(tempDir, false)
+	for _, path := range activePaths {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("expected cleared file %q to be removed, got %v", path, err)
+		}
 	}
 }
 

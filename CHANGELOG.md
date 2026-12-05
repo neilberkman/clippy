@@ -4,6 +4,13 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-04
+
+### Fixed
+
+- Copying files on macOS Golden Gate no longer emits a sandbox-extension warning during temporary-file cleanup ([#43](https://github.com/neilberkman/clippy/issues/43)).
+- Multi-file copies finish writing all items before the clipboard writer exits.
+
 ## [1.10.0] - 2026-11-11
 
 ### Added
