@@ -513,23 +513,19 @@ func ClearClipboard() error {
 
 // CleanupTempFiles removes old temporary files that are no longer in clipboard
 func CleanupTempFiles(tempDir string, verbose bool) {
-	// Get current clipboard files
-	files := GetFiles()
-
-	// Build a map of clipboard files for quick lookup
-	clipboardMap := make(map[string]bool)
-	for _, file := range files {
-		clipboardMap[file] = true
-	}
-
 	// Find only clippy temp files using glob
 	if tempDir == "" {
 		tempDir = os.TempDir()
 	}
 	pattern := filepath.Join(tempDir, "clippy-*")
 	matches, err := filepath.Glob(pattern)
-	if err != nil {
+	if err != nil || len(matches) == 0 {
 		return
+	}
+
+	clipboardMap := make(map[string]bool)
+	for _, file := range clipboard.GetFilesForCleanup() {
+		clipboardMap[file] = true
 	}
 
 	for _, fullPath := range matches {

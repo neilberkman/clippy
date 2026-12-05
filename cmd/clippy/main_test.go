@@ -240,6 +240,11 @@ func TestMultipleFiles(t *testing.T) {
 		if !strings.Contains(outputStr, "minimal.png") || !strings.Contains(outputStr, "sample.txt") {
 			t.Errorf("Expected both file names in output, got: %s", outputStr)
 		}
+
+		files := clipboard.GetFiles()
+		if len(files) != 2 || filepath.Base(files[0]) != "minimal.png" || filepath.Base(files[1]) != "sample.txt" {
+			t.Errorf("expected both file references on clipboard, got %q", files)
+		}
 	})
 }
 

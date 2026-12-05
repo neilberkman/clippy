@@ -10,6 +10,8 @@ package clipboard
 #import <AppKit/NSAttributedString.h>
 #import <CoreServices/CoreServices.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <pthread.h>
+#include <stdbool.h>
 
 // Helper function to wait for pasteboard to complete write operation
 static int waitForPasteboardChange(NSPasteboard *pasteboard, NSInteger initialChangeCount) {
@@ -27,58 +29,28 @@ static int waitForPasteboardChange(NSPasteboard *pasteboard, NSInteger initialCh
     return 0; // Success
 }
 
-// Function to copy a file reference to the clipboard.
+static pthread_mutex_t copiedFileURLsLock = PTHREAD_MUTEX_INITIALIZER;
+static NSArray<NSURL *> *copiedFileURLs;
+static NSInteger copiedFileURLsChangeCount;
+
+// Function to copy file references to the clipboard.
 //
-// Writes a single NSPasteboardItem carrying both public.file-url (so
+// Writes one NSPasteboardItem per file carrying both public.file-url (so
 // receivers attach the file) and public.utf8-plain-text containing the
 // basename. The plain-text basename is what makes Messages.app preserve
 // the original filename on paste instead of synthesising "FILE_NNNN.<ext>".
 // Verified empirically against Messages on macOS 26 (Tahoe); matches the
 // shape Finder writes for right-click → Copy.
-int copyFile(const char *path) {
-    @autoreleasepool {
-        [NSApplication sharedApplication]; // Initialize the app context
-        NSString *nsPath = [NSString stringWithUTF8String:path];
-        NSURL *fileURL = [NSURL fileURLWithPath:nsPath];
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-
-        NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
-        [item setString:[fileURL absoluteString] forType:NSPasteboardTypeFileURL];
-        [item setString:[nsPath lastPathComponent] forType:NSPasteboardTypeString];
-
-        // Get the current changeCount before operation
-        NSInteger initialChangeCount = [pasteboard changeCount];
-
-        // Perform the write operation
-        [pasteboard clearContents];
-        BOOL success = [pasteboard writeObjects:@[item]];
-
-        if (!success) {
-            return -1; // Write operation failed to start
-        }
-
-        // Wait for pasteboard to complete
-        if (waitForPasteboardChange(pasteboard, initialChangeCount) != 0) {
-            return -2; // Timed out
-        }
-
-        return 0; // Success
-    }
-}
-
-// Function to copy multiple file references to the clipboard.
-//
-// One NSPasteboardItem per file, each with public.file-url and a
-// public.utf8-plain-text basename. See copyFile for why the basename is
-// included.
 int copyFiles(const char **paths, int count) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
         NSMutableArray *items = [NSMutableArray arrayWithCapacity:count];
+        NSMutableArray<NSURL *> *fileURLs = [NSMutableArray arrayWithCapacity:count];
 
         for (int i = 0; i < count; i++) {
             NSString *nsPath = [NSString stringWithUTF8String:paths[i]];
             NSURL *fileURL = [NSURL fileURLWithPath:nsPath];
+            [fileURLs addObject:fileURL];
             NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
             [item setString:[fileURL absoluteString] forType:NSPasteboardTypeFileURL];
             [item setString:[nsPath lastPathComponent] forType:NSPasteboardTypeString];
@@ -91,7 +63,7 @@ int copyFiles(const char **paths, int count) {
         NSInteger initialChangeCount = [pasteboard changeCount];
 
         // Perform the write operation
-        [pasteboard clearContents];
+        NSInteger writeChangeCount = [pasteboard clearContents];
         BOOL success = [pasteboard writeObjects:items];
 
         if (!success) {
@@ -102,6 +74,18 @@ int copyFiles(const char **paths, int count) {
         if (waitForPasteboardChange(pasteboard, initialChangeCount) != 0) {
             return -2; // Timed out
         }
+
+        if (count > 1 && ![pasteboard stringForType:NSPasteboardTypeString]) {
+            return -1;
+        }
+
+        pthread_mutex_lock(&copiedFileURLsLock);
+        if ([pasteboard changeCount] == writeChangeCount) {
+            [copiedFileURLs release];
+            copiedFileURLs = [fileURLs copy];
+            copiedFileURLsChangeCount = writeChangeCount;
+        }
+        pthread_mutex_unlock(&copiedFileURLsLock);
 
         return 0; // Success
     }
@@ -299,13 +283,23 @@ int copyTextWithType(const char *text, const char *typeIdentifier) {
 }
 
 // Get current clipboard file paths if any
-char** getClipboardFiles(int *count) {
+char** getClipboardFiles(int *count, bool reuseCopiedFiles) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
         NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
 
-        NSArray *files = [pasteboard readObjectsForClasses:@[[NSURL class]]
-                                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+        NSArray<NSURL *> *files = nil;
+        if (reuseCopiedFiles) {
+            pthread_mutex_lock(&copiedFileURLsLock);
+            if ([pasteboard changeCount] == copiedFileURLsChangeCount) {
+                files = [[copiedFileURLs retain] autorelease];
+            }
+            pthread_mutex_unlock(&copiedFileURLsLock);
+        }
+        if (!files) {
+            files = [pasteboard readObjectsForClasses:@[[NSURL class]]
+                                              options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+        }
 
         *count = (int)[files count];
 
@@ -592,20 +586,7 @@ import (
 
 // CopyFile copies a single file reference to clipboard
 func CopyFile(path string) error {
-	cPath := C.CString(path)
-	defer C.free(unsafe.Pointer(cPath))
-	result := C.copyFile(cPath)
-
-	switch result {
-	case 0:
-		return nil
-	case -1:
-		return fmt.Errorf("failed to write to clipboard")
-	case -2:
-		return fmt.Errorf("clipboard operation timed out")
-	default:
-		return fmt.Errorf("unknown clipboard error: %d", result)
-	}
+	return CopyFiles([]string{path})
 }
 
 // CopyFiles copies multiple file references to clipboard
@@ -811,8 +792,16 @@ func Clear() error {
 
 // GetFiles returns file paths currently on clipboard
 func GetFiles() []string {
+	return getFiles(false)
+}
+
+func GetFilesForCleanup() []string {
+	return getFiles(true)
+}
+
+func getFiles(reuseCopiedFiles bool) []string {
 	var count C.int
-	cPaths := C.getClipboardFiles(&count)
+	cPaths := C.getClipboardFiles(&count, C.bool(reuseCopiedFiles))
 	if cPaths == nil {
 		return nil
 	}
