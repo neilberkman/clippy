@@ -25,7 +25,7 @@ func TestSlackCopyValidatesBeforeWriting(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			report, err := copySlackWithOptions(tc.markdown, SlackCopyOptions{
 				Preview: tc.preview, ExpectedCodeBlocks: &tc.expected,
-			}, func(_, _ string) error {
+			}, func(_, _, _ string) error {
 				t.Fatal("clipboard writer called during preview or failed validation")
 				return nil
 			})
@@ -46,8 +46,11 @@ func TestSlackCopyReportsWriteOutcome(t *testing.T) {
 	for _, writeErr := range []error{nil, errors.New("clipboard unavailable")} {
 		var calls int
 		expected := 1
-		report, err := copySlackWithOptions("```\n  a  b\n  c  d\n```", SlackCopyOptions{ExpectedCodeBlocks: &expected}, func(delta, plainText string) error {
+		report, err := copySlackWithOptions("```\n  a  b\n  c  d\n```", SlackCopyOptions{ExpectedCodeBlocks: &expected}, func(delta, blockKit, plainText string) error {
 			calls++
+			if blockKit != "" {
+				t.Errorf("block kit written for a message without a table: %s", blockKit)
+			}
 			if !strings.Contains(delta, `"code-block":true`) || strings.Contains(plainText, "```") {
 				t.Errorf("incorrect clipboard representations: %s / %q", delta, plainText)
 			}

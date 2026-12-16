@@ -15,6 +15,11 @@ const ChromiumWebCustomDataType = "org.chromium.web-custom-data"
 // document describing the message exactly as its own editor would.
 const SlackDeltaMIME = "slack/texty"
 
+// SlackBlockKitMIME is the custom MIME type under which Slack copies a
+// message's Block Kit blocks when they are not all rich text, such as a
+// message with a table.
+const SlackBlockKitMIME = "slack/block-kit"
+
 // EncodeWebCustomData serializes MIME-type/value pairs in Chromium's Pickle
 // format, the encoding behind ChromiumWebCustomDataType:
 //

@@ -705,15 +705,21 @@ func CopyTeamsRichText(htmlContent string, rtfContent []byte) error {
 // CopySlackMessage copies a Quill Delta document as Slack's own clipboard
 // format alongside a plain-text fallback. Pasting into Slack reconstructs
 // native formatting — bold, lists, quotes, code blocks — because the composer
-// receives the same editor state it writes when copying from itself. Targets
-// that do not understand the custom type fall back to the plain text.
-func CopySlackMessage(delta string, plainText string) error {
-	customData := EncodeWebCustomData([][2]string{
+// receives the same editor state it writes when copying from itself. A
+// non-empty blockKit is written under slack/block-kit, which Slack reads
+// before the Delta and which carries a native table. Targets that do not
+// understand the custom types fall back to the plain text.
+func CopySlackMessage(delta string, blockKit string, plainText string) error {
+	entries := [][2]string{
 		// Slack writes the plain-text entry alongside the delta; matching that
 		// keeps the blob identical in shape to the app's own output.
 		{"public.utf8-plain-text", plainText},
 		{SlackDeltaMIME, delta},
-	})
+	}
+	if blockKit != "" {
+		entries = append(entries, [2]string{SlackBlockKitMIME, blockKit})
+	}
+	customData := EncodeWebCustomData(entries)
 	plainTextBytes := []byte(plainText)
 
 	cType := C.CString(ChromiumWebCustomDataType)

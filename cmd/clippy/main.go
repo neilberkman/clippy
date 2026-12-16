@@ -420,12 +420,16 @@ Reads the named file, piped stdin, or the current clipboard contents.
 
 Pasting into a Slack composer produces native formatting — bold, italic,
 strikethrough, inline code, code blocks, bulleted and numbered lists, block
-quotes, and links — exactly as if the message had been composed in Slack,
-because the clipboard carries the same editor state Slack itself writes.
+quotes, links, and tables — exactly as if the message had been composed in
+Slack, because the clipboard carries the same editor state Slack itself writes.
 
-Slack has no table, image, or horizontal-rule construct: tables become unaligned
-text rows, images become links, and rules become a divider line. Applications
-that do not understand the Slack format receive plain text.
+A Markdown pipe table becomes a native Slack table. Slack allows one per
+message, outside lists and quotes, with at most 100 rows, 20 columns, and
+10,000 characters of cell text; other tables become unaligned text rows. Some
+Slack composers paste a table natively only when it is the whole message.
+Slack has no image or horizontal-rule construct: images become links, and
+rules become a divider line. Applications that do not understand the Slack
+format receive plain text.
 
 For aligned columns, use space-padded text inside a fenced code block, with
 each fence on its own line. Content indentation is preserved, not required.
@@ -450,7 +454,7 @@ Examples:
 			}
 			if verbose {
 				fmt.Fprintln(os.Stderr, "✅ Rendered Markdown as a Slack message")
-				cmd.PrintErrf("Generated %d code blocks (%d lines), %d inline code spans, %d flattened tables; Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.InlineCodeSpans, report.Formatting.Tables)
+				cmd.PrintErrf("Generated %d code blocks (%d lines), %d inline code spans, %d tables (%d native); Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.InlineCodeSpans, report.Formatting.Tables, report.Formatting.NativeTables)
 			}
 			return nil
 		},

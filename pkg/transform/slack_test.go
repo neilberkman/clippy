@@ -163,7 +163,7 @@ func TestSlackOrderedListAndCodeBlock(t *testing.T) {
 // The constructs below have no Slack equivalent. They must degrade to
 // something readable rather than vanish.
 func TestSlackFlattensUnsupportedConstructs(t *testing.T) {
-	t.Run("table keeps every cell and marks the header", func(t *testing.T) {
+	t.Run("table keeps every cell and marks the header in the delta", func(t *testing.T) {
 		ops := renderSlack(t, "| a | b |\n|---|---|\n| 1 | 2 |")
 
 		if got := attrOf(t, ops, "a", "bold"); got != true {
@@ -272,7 +272,9 @@ func TestSlackFormattingDiagnostics(t *testing.T) {
 		{"inline code", "Use `one` and ``a ` b``.", SlackFormatting{InlineCodeSpans: 2}, ""},
 		{"two backticks across lines", "``\na  b\nc  d\n``", SlackFormatting{InlineCodeSpans: 1}, "multiline_inline_code"},
 		{"fence inside paragraph", "Before ```a  b\nc  d``` after", SlackFormatting{InlineCodeSpans: 1}, "multiline_inline_code"},
-		{"pipe table", "| label | value |\n|---|---|\n| long label | x |", SlackFormatting{Tables: 1}, "table_flattened"},
+		{"pipe table", "| label | value |\n|---|---|\n| long label | x |", SlackFormatting{Tables: 1, NativeTables: 1}, ""},
+		{"table among text", "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |", SlackFormatting{Tables: 1, NativeTables: 1}, "table_needs_inline_support"},
+		{"table in a list", "- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |", SlackFormatting{Tables: 1}, "table_flattened"},
 		{"prose pipes are not a table", "Use a | b.", SlackFormatting{}, ""},
 	}
 	for _, tc := range cases {
@@ -336,5 +338,156 @@ func TestSlackFencedTablePreservesPadding(t *testing.T) {
 		if strings.Contains(message.PlainText, "```") {
 			t.Error("plain text unexpectedly contains fence markers")
 		}
+	}
+}
+
+func renderSlackBlocks(t *testing.T, markdown string) (*SlackMessage, []map[string]any) {
+	t.Helper()
+	message, err := MarkdownToSlack(markdown)
+	if err != nil {
+		t.Fatalf("MarkdownToSlack() error = %v", err)
+	}
+	if message.BlockKit == "" {
+		return message, nil
+	}
+	var blocks []map[string]any
+	if err := json.Unmarshal([]byte(message.BlockKit), &blocks); err != nil {
+		t.Fatalf("block kit is not a JSON array: %v", err)
+	}
+	for _, block := range blocks {
+		if id, _ := block["block_id"].(string); id == "" {
+			t.Errorf("block without block_id: %+v", block)
+		}
+		delete(block, "block_id")
+	}
+	return message, blocks
+}
+
+func jsonOf(t *testing.T, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func TestSlackTableBecomesTableBlock(t *testing.T) {
+	message, blocks := renderSlackBlocks(t, "| Location | Signal |  |\n|---|---|---|\n| Ellie Lane, Poway | **3 bars** | `x` |\n| Westview Road | [map](https://example.com) |")
+
+	want := `[{"rows":[` +
+		`[{"elements":[{"elements":[{"style":{"bold":true},"text":"Location","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"},` +
+		`{"elements":[{"elements":[{"style":{"bold":true},"text":"Signal","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"},null],` +
+		`[{"text":"Ellie Lane, Poway","type":"raw_text"},` +
+		`{"elements":[{"elements":[{"style":{"bold":true},"text":"3 bars","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"},` +
+		`{"elements":[{"elements":[{"style":{"code":true},"text":"x","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}],` +
+		`[{"text":"Westview Road","type":"raw_text"},` +
+		`{"elements":[{"elements":[{"text":"map","type":"link","url":"https://example.com"}],"type":"rich_text_section"}],"type":"rich_text"},null]` +
+		`],"type":"table"}]`
+	if got := jsonOf(t, blocks); got != want {
+		t.Errorf("blocks =\n%s\nwant\n%s", got, want)
+	}
+
+	if len(message.Warnings) != 0 {
+		t.Errorf("a table on its own pastes natively everywhere; warnings: %+v", message.Warnings)
+	}
+	var text strings.Builder
+	for _, op := range decodeOps(t, message.Delta) {
+		text.WriteString(op.Insert)
+	}
+	if !strings.Contains(text.String(), "Ellie Lane, Poway  |  3 bars") {
+		t.Errorf("delta lost the text-row fallback: %q", text.String())
+	}
+}
+
+func TestSlackBlocksSurroundTableWithRichText(t *testing.T) {
+	markdown := "Readings from **Poway**:\n\n" +
+		"| a | b |\n|---|---|\n| 1 | 2 |\n\n" +
+		"Next:\n\n" +
+		"1. first\n   - nested [link](https://example.com)\n2. second\n\n" +
+		"> quoted\n> lines\n\n" +
+		"```\ncode  one\ncode  two\n```\n\n" +
+		"Done ~~not~~."
+	_, blocks := renderSlackBlocks(t, markdown)
+	if len(blocks) != 3 || blocks[0]["type"] != "rich_text" || blocks[1]["type"] != "table" || blocks[2]["type"] != "rich_text" {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+
+	before := `[{"elements":[{"text":"Readings from ","type":"text"},{"style":{"bold":true},"text":"Poway","type":"text"},{"text":":\n","type":"text"}],"type":"rich_text_section"}]`
+	if got := jsonOf(t, blocks[0]["elements"]); got != before {
+		t.Errorf("text before table =\n%s\nwant\n%s", got, before)
+	}
+
+	after := `[` +
+		`{"elements":[{"text":"Next:\n\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"elements":[{"elements":[{"text":"first","type":"text"}],"type":"rich_text_section"}],"indent":0,"style":"ordered","type":"rich_text_list"},` +
+		`{"elements":[{"elements":[{"text":"nested ","type":"text"},{"text":"link","type":"link","url":"https://example.com"}],"type":"rich_text_section"}],"indent":1,"style":"bullet","type":"rich_text_list"},` +
+		`{"elements":[{"elements":[{"text":"second","type":"text"}],"type":"rich_text_section"}],"indent":0,"offset":1,"style":"ordered","type":"rich_text_list"},` +
+		`{"elements":[{"text":"\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"elements":[{"text":"quoted\nlines","type":"text"}],"type":"rich_text_quote"},` +
+		`{"elements":[{"text":"\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"elements":[{"text":"code  one\ncode  two","type":"text"}],"type":"rich_text_preformatted"},` +
+		`{"elements":[{"text":"\nDone ","type":"text"},{"style":{"strike":true},"text":"not","type":"text"},{"text":".\n","type":"text"}],"type":"rich_text_section"}` +
+		`]`
+	if got := jsonOf(t, blocks[2]["elements"]); got != after {
+		t.Errorf("text after table =\n%s\nwant\n%s", got, after)
+	}
+}
+
+func TestSlackQuotedListAndCodeCarryBorder(t *testing.T) {
+	_, blocks := renderSlackBlocks(t, "| a | b |\n|---|---|\n| 1 | 2 |\n\n> - item\n>\n> ```\n> code\n> ```")
+	if len(blocks) != 2 {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+	want := `[` +
+		`{"border":1,"elements":[{"elements":[{"text":"item","type":"text"}],"type":"rich_text_section"}],"indent":0,"style":"bullet","type":"rich_text_list"},` +
+		`{"border":1,"elements":[{"text":"code","type":"text"}],"type":"rich_text_preformatted"}` +
+		`]`
+	if got := jsonOf(t, blocks[1]["elements"]); got != want {
+		t.Errorf("quoted content =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestSlackOnlyFirstTableIsNative(t *testing.T) {
+	message, blocks := renderSlackBlocks(t, "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |")
+	if message.Formatting.Tables != 2 || message.Formatting.NativeTables != 1 {
+		t.Errorf("formatting = %+v", message.Formatting)
+	}
+	if len(blocks) != 2 || blocks[0]["type"] != "table" || blocks[1]["type"] != "rich_text" {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+	if got := jsonOf(t, blocks[1]); !strings.Contains(got, `"text":"c","type":"text"`) || !strings.Contains(got, `3  |  4`) {
+		t.Errorf("second table not kept as text rows: %s", got)
+	}
+	codes := map[string]bool{}
+	for _, warning := range message.Warnings {
+		codes[warning.Code] = true
+	}
+	if !codes["table_flattened"] || !codes["table_needs_inline_support"] {
+		t.Errorf("warnings = %+v", message.Warnings)
+	}
+}
+
+func TestSlackTableOverLimitsStaysText(t *testing.T) {
+	wide := "|" + strings.Repeat(" h |", slackTableMaxColumns+1) + "\n|" + strings.Repeat("---|", slackTableMaxColumns+1)
+	long := "| a | b |\n|---|---|\n" + strings.Repeat("| 1 | 2 |\n", slackTableMaxRows)
+	dense := "| a |\n|---|\n| " + strings.Repeat("x", slackTableMaxCharacters) + " |"
+	for name, markdown := range map[string]string{"columns": wide, "rows": long, "characters": dense} {
+		t.Run(name, func(t *testing.T) {
+			message, blocks := renderSlackBlocks(t, markdown)
+			if blocks != nil || message.Formatting.NativeTables != 0 {
+				t.Errorf("table over Slack's limits became a table block: %+v", message.Formatting)
+			}
+			if len(message.Warnings) != 1 || message.Warnings[0].Code != "table_flattened" {
+				t.Errorf("warnings = %+v", message.Warnings)
+			}
+		})
+	}
+}
+
+func TestSlackWithoutTableHasNoBlockKit(t *testing.T) {
+	message, _ := renderSlackBlocks(t, "**bold**\n\n- item\n\n```\ncode\n```")
+	if message.BlockKit != "" {
+		t.Errorf("block kit = %s", message.BlockKit)
 	}
 }

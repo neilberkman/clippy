@@ -13,21 +13,28 @@ import (
 // SlackMessage holds the representations Slack's composer understands. Delta
 // is Quill Delta JSON, the format Slack's own editor puts on the clipboard
 // under the slack/texty MIME type; pasting it reconstructs native formatting
-// rather than round-tripping through HTML. PlainText is the fallback every
-// other target receives.
+// rather than round-tripping through HTML. BlockKit is set only when the
+// message carries a native table: it is the same message as a Block Kit
+// array, which Slack writes under slack/block-kit when copying a message
+// that is not all rich text, and which its composer turns back into a table.
+// PlainText is the fallback every other target receives.
 type SlackMessage struct {
 	Delta      string
+	BlockKit   string
 	PlainText  string
 	Formatting SlackFormatting
 	Warnings   []SlackWarning
 }
 
 // SlackFormatting describes the generated document, not the result of a paste.
+// Tables counts every Markdown table; NativeTables counts those sent as a
+// Slack table block rather than as text rows.
 type SlackFormatting struct {
 	CodeBlocks      int `json:"code_blocks"`
 	CodeLines       int `json:"code_lines"`
 	InlineCodeSpans int `json:"inline_code_spans"`
 	Tables          int `json:"tables"`
+	NativeTables    int `json:"native_tables"`
 }
 
 // SlackWarning identifies Markdown that may lose the author's intended layout.
@@ -51,14 +58,31 @@ type slackOp struct {
 // (header, list, blockquote, code-block, indent) attach to the newline that
 // *terminates* the line they describe.
 //
-// Slack's composer has no table, image, or horizontal-rule construct, so those
-// are flattened to text that still carries their meaning rather than dropped.
+// Slack's composer has no image or horizontal-rule construct, so those are
+// flattened to text that still carries their meaning rather than dropped. A
+// message may hold one Slack table: the first top-level table within Slack's
+// limits becomes one, and the Delta keeps it as text rows for composers that
+// cannot place a table among other content.
 func MarkdownToSlack(source string) (*SlackMessage, error) {
 	sourceBytes := []byte(source)
 	document := markdownParser.Parser().Parse(text.NewReader(sourceBytes))
 
 	renderer := &slackRenderer{source: sourceBytes}
 	renderer.renderBlockChildren(document, nil, 0)
+
+	var blockKit string
+	if renderer.table != nil {
+		blocks := renderer.blockKit()
+		if len(blocks) > 1 {
+			renderer.warn("table_needs_inline_support", "This message pastes as a native Slack table where Slack's composer supports tables among text. Other Slack composers accept a pasted table only on its own and receive this one as text rows separated by pipes. To get a native table there, copy the table as a separate message.")
+		}
+		encoded, err := json.Marshal(blocks)
+		if err != nil {
+			return nil, fmt.Errorf("encode Slack blocks: %w", err)
+		}
+		blockKit = string(encoded)
+	}
+
 	renderer.trimTrailingBlankLines()
 
 	delta, err := json.Marshal(map[string]any{"ops": mergeSlackOps(renderer.ops)})
@@ -67,7 +91,8 @@ func MarkdownToSlack(source string) (*SlackMessage, error) {
 	}
 
 	return &SlackMessage{
-		Delta: string(delta),
+		Delta:    string(delta),
+		BlockKit: blockKit,
 		// Soft breaks are preserved: chat messages are line-oriented, so an
 		// authored line break should survive into the fallback text.
 		PlainText:  renderPlainSegment(source, true),
@@ -81,6 +106,7 @@ type slackRenderer struct {
 	ops        []slackOp
 	formatting SlackFormatting
 	warnings   []SlackWarning
+	table      *slackTable
 }
 
 func (r *slackRenderer) warn(code, message string) {
@@ -230,11 +256,14 @@ func (r *slackRenderer) renderList(list *ast.List, blockAttrs map[string]any, li
 	}
 }
 
-// renderTable flattens a GFM table: Slack has no table construct, so each row
-// becomes a line of cells joined by a separator, header cells kept bold.
+// renderTable writes a GFM table into the Delta as text rows, each a line of
+// cells joined by a separator with header cells kept bold: a composer that
+// reads the Delta rather than the blocks shows those rows. The first
+// top-level table within Slack's limits is also kept as a table block for the
+// Block Kit representation.
 func (r *slackRenderer) renderTable(table *extast.Table, blockAttrs map[string]any, listDepth int) {
 	r.formatting.Tables++
-	r.warn("table_flattened", "Markdown tables become proportional-font rows separated by pipes; columns are not padded or aligned. For aligned columns, use space-padded text inside a fenced code block.")
+	start := len(r.ops)
 	for row := table.FirstChild(); row != nil; row = row.NextSibling() {
 		_, isHeader := row.(*extast.TableHeader)
 		first := true
@@ -251,6 +280,15 @@ func (r *slackRenderer) renderTable(table *extast.Table, blockAttrs map[string]a
 		}
 		r.pushNewline(blockAttrs)
 	}
+
+	if r.table == nil && len(blockAttrs) == 0 && listDepth == 0 {
+		if block, ok := r.tableBlock(table); ok {
+			r.table = &slackTable{start: start, end: len(r.ops), block: block}
+			r.formatting.NativeTables++
+			return
+		}
+	}
+	r.warn("table_flattened", fmt.Sprintf("A Markdown table became text rows separated by pipes, with unaligned columns. Slack allows one table per message, outside lists and quotes, with at most %d rows, %d columns, and %d characters of cell text. For aligned columns in such a table, use space-padded text inside a fenced code block.", slackTableMaxRows, slackTableMaxColumns, slackTableMaxCharacters))
 }
 
 func (r *slackRenderer) renderInlineChildren(parent ast.Node, inlineAttrs, blockAttrs map[string]any, listDepth int) {

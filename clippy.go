@@ -249,7 +249,7 @@ func CopySlackWithOptions(markdown string, opts SlackCopyOptions) (*SlackCopyRes
 	return copySlackWithOptions(markdown, opts, clipboard.CopySlackMessage)
 }
 
-func copySlackWithOptions(markdown string, opts SlackCopyOptions, copyMessage func(string, string) error) (*SlackCopyResult, error) {
+func copySlackWithOptions(markdown string, opts SlackCopyOptions, copyMessage func(delta, blockKit, plainText string) error) (*SlackCopyResult, error) {
 	if opts.ExpectedCodeBlocks != nil && *opts.ExpectedCodeBlocks < 0 {
 		return nil, fmt.Errorf("expected_code_blocks must be a non-negative integer")
 	}
@@ -265,7 +265,7 @@ func copySlackWithOptions(markdown string, opts SlackCopyOptions, copyMessage fu
 		return result, nil
 	}
 
-	if err := copyMessage(message.Delta, message.PlainText); err != nil {
+	if err := copyMessage(message.Delta, message.BlockKit, message.PlainText); err != nil {
 		return result, fmt.Errorf("could not copy Slack message: %w", err)
 	}
 	result.Copied = true

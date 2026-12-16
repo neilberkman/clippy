@@ -149,11 +149,20 @@ format, so a normal Command-V produces bold, italic, strikethrough, inline
 code, code blocks, block quotes, headings, links, and bulleted or numbered
 lists (including nesting) — as though the message had been typed in Slack.
 
-Slack has no table, image, or horizontal-rule construct, so tables become
-unaligned text rows, images become links, and rules become a divider line.
-Anything that does not understand the Slack format receives plain text.
+A Markdown pipe table becomes a native Slack table. When Slack copies a
+message that contains a table, it also writes the message as Block Kit blocks;
+`md2slack` writes those too, and Slack's composer reads them first. Slack
+allows one table per message, outside lists and quotes, with at most 100 rows,
+20 columns, and 10,000 characters of cell text. Other tables become unaligned
+text rows. Some Slack composers paste a table natively only when it is the
+whole message; surrounded by other content, it pastes as text rows there.
 
-For aligned columns, use space-padded text inside a fenced code block. Put
+Slack has no image or horizontal-rule construct, so images become links and
+rules become a divider line. Anything that does not understand the Slack
+format receives plain text.
+
+For aligned columns in a table Slack cannot show natively, use space-padded
+text inside a fenced code block. Put
 both fences on their own lines, with real line breaks between the rows:
 
 ````markdown
