@@ -4,6 +4,8 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
 ### Added
 
 - **Native Slack tables** — `clippy md2slack` and `copy_slack` turn a Markdown pipe table into a real Slack table instead of text rows separated by pipes. Slack writes a message with a table to the clipboard as Block Kit blocks under `slack/block-kit` as well as its Quill Delta, and its composer reads the blocks first; clippy now writes both. Slack allows one table per message, outside lists and quotes, with at most 100 rows, 20 columns, and 10,000 characters of cell text; other tables stay text rows, with a `table_flattened` warning. Some Slack composers paste a table natively only when it is the whole message, so a table among other content gets a `table_needs_inline_support` warning. The formatting report adds `native_tables`
