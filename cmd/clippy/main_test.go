@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -300,6 +301,30 @@ func TestMultipleFiles(t *testing.T) {
 			t.Errorf("expected both file references on clipboard, got %q", files)
 		}
 	})
+}
+
+// The file references used to be gone once clippy had exited in about 2% of
+// copies on macOS 15, so a single copy would rarely show them going missing.
+func TestCopiedFilesOutliveClippy(t *testing.T) {
+	for _, names := range [][]string{{"test.pdf"}, {"minimal.png", "sample.txt"}} {
+		args := make([]string, len(names))
+		for i, name := range names {
+			args[i] = "../../test-files/" + name
+		}
+		for attempt := 1; attempt <= 25; attempt++ {
+			if output, err := exec.Command("./clippy_test", args...).CombinedOutput(); err != nil {
+				t.Fatalf("clippy failed: %v\nOutput: %s", err, output)
+			}
+			files := clipboard.GetFiles()
+			for i := range files {
+				files[i] = filepath.Base(files[i])
+			}
+			if !slices.Equal(files, names) {
+				text, _ := clipboard.GetText()
+				t.Fatalf("copy %d of %q left file references %q and text %q on the clipboard", attempt, names, files, text)
+			}
+		}
+	}
 }
 
 func TestFlags(t *testing.T) {

@@ -2,12 +2,13 @@ package clipboard
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Foundation -framework AppKit -framework CoreServices -framework UniformTypeIdentifiers
+#cgo LDFLAGS: -framework Foundation -framework AppKit -framework ApplicationServices -framework CoreServices -framework UniformTypeIdentifiers
 #import <Foundation/Foundation.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSPasteboardItem.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreServices/CoreServices.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <pthread.h>
@@ -59,6 +60,21 @@ static int waitForPasteboardChange(NSPasteboard *pasteboard, NSInteger initialCh
     return 0; // Success
 }
 
+// Has the pasteboard server take everything this process has promised it.
+//
+// A file URL reaches the server some time after writeObjects: returns, and
+// reads in the writing process see it either way. A process that exits first
+// leaves only the plain-text file names behind: on macOS 15 that happened in
+// about 2% of copies, of one file or of several.
+static void deliverPromisedData(void) {
+    // kPasteboardResolveAllPromises is NULL, which the header's nullability
+    // annotations reject.
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wnonnull"
+    PasteboardResolvePromises(kPasteboardResolveAllPromises);
+    #pragma clang diagnostic pop
+}
+
 static pthread_mutex_t copiedFileURLsLock = PTHREAD_MUTEX_INITIALIZER;
 static NSArray<NSURL *> *copiedFileURLs;
 static NSInteger copiedFileURLsChangeCount;
@@ -108,6 +124,8 @@ int copyFiles(const char **paths, int count) {
         if (count > 1 && ![pasteboard stringForType:NSPasteboardTypeString]) {
             return -1;
         }
+
+        deliverPromisedData();
 
         pthread_mutex_lock(&copiedFileURLsLock);
         if ([pasteboard changeCount] == writeChangeCount) {

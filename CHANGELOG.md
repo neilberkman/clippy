@@ -4,6 +4,10 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Copied files no longer go missing from the clipboard** — `clippy <file>` sometimes left only the file's name on the clipboard as text, with no file reference, so a paste into Finder or another app produced the name or nothing. The file reference reaches the pasteboard server shortly after the copy call returns, and `clippy` could exit before that. On macOS 15 it happened in about 2% of copies, of one file or of several, where some or all of the references were lost. `clippy` now has the pasteboard server take the references before it returns.
+
 ### Added
 
 - `CLIPPY_PASTEBOARD=<name>` makes `clippy`, `pasty` and the MCP server read and write the pasteboard with that name in place of the system clipboard. The test suite uses it, so running the tests no longer reads or overwrites what you have copied, and no longer reads or rewrites `~/.clippy.conf`.
