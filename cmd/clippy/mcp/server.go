@@ -39,9 +39,10 @@ type CopyTeamsArgs struct {
 
 // CopySlackArgs defines arguments for the native Slack message tool.
 type CopySlackArgs struct {
-	Markdown           string `json:"markdown"`
-	Preview            bool   `json:"preview,omitempty"`
-	ExpectedCodeBlocks *int   `json:"expected_code_blocks,omitempty"`
+	Markdown             string `json:"markdown"`
+	Preview              bool   `json:"preview,omitempty"`
+	ExpectedCodeBlocks   *int   `json:"expected_code_blocks,omitempty"`
+	ExpectedNativeTables *int   `json:"expected_native_tables,omitempty"`
 }
 
 // PasteArgs defines arguments for the paste tool
@@ -455,6 +456,10 @@ func StartServerWithOptions(opts ServerOptions) error {
 	if err != nil {
 		return err
 	}
+	copySlackExpectedNativeTablesDesc, err := toolParamDescription(copySlackSpec, "expected_native_tables")
+	if err != nil {
+		return err
+	}
 
 	copySlackTool := mcp.NewTool(
 		"copy_slack",
@@ -467,6 +472,9 @@ func StartServerWithOptions(opts ServerOptions) error {
 		mcp.WithString("markdown", mcp.Required(), mcp.Description(copySlackMarkdownDesc)),
 		mcp.WithBoolean("preview", mcp.Description(copySlackPreviewDesc)),
 		mcp.WithNumber("expected_code_blocks", mcp.Min(0), mcp.Description(copySlackExpectedCodeBlocksDesc), func(schema map[string]any) {
+			schema["type"] = "integer"
+		}),
+		mcp.WithNumber("expected_native_tables", mcp.Min(0), mcp.Description(copySlackExpectedNativeTablesDesc), func(schema map[string]any) {
 			schema["type"] = "integer"
 		}),
 	)

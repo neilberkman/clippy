@@ -138,9 +138,10 @@ Write Markdown, then paste into any Slack composer and get real formatting —
 not literal asterisks:
 
 ```bash
-clippy md2slack notes.md         # from a file
-cat notes.md | clippy md2slack   # from a pipe
-clippy md2slack                  # render the clipboard in place
+clippy md2slack notes.md             # from a file
+cat notes.md | clippy md2slack       # from a pipe
+clippy md2slack                      # render the clipboard in place
+clippy md2slack --preview notes.md   # report counts and warnings, copy nothing
 ```
 
 Slack's composer stores messages as a Quill Delta document and puts that same
@@ -149,46 +150,62 @@ format, so a normal Command-V produces bold, italic, strikethrough, inline
 code, code blocks, block quotes, headings, links, and bulleted or numbered
 lists (including nesting) — as though the message had been typed in Slack.
 
-A Markdown pipe table becomes a native Slack table. When Slack copies a
-message that contains a table, it also writes the message as Block Kit blocks;
-`md2slack` writes those too, and Slack's composer reads them first. Slack
-allows one table per message, outside lists and quotes, with at most 100 rows,
-20 columns, and 10,000 characters of cell text. Other tables become unaligned
-text rows. Some Slack composers paste a table natively only when it is the
-whole message; surrounded by other content, it pastes as text rows there.
+Markdown pipe tables become native Slack tables:
+
+```markdown
+Service status:
+
+| Service | Status | p95 latency |
+|---------|--------|-------------|
+| api     | up     | 120 ms      |
+| worker  | down   | —           |
+```
+
+When Slack copies a message that contains a table, it also writes the message
+as Block Kit blocks; `md2slack` writes those too, and Slack's composer reads
+them first. Every table outside lists and quotes becomes a native table, as
+long as it has at most 100 rows and 20 columns and the message's tables hold
+at most 10,000 characters of cell text in total. Any other table becomes text
+rows separated by pipes, with a `table_flattened` warning that names the
+table, says why, and says what to change. Older Slack composers attach a
+pasted table only when it is the whole message, and paste tables among other
+content as text rows (`table_needs_inline_support` warning); there, copy each
+table as a separate message.
 
 Slack has no image or horizontal-rule construct, so images become links and
 rules become a divider line. Anything that does not understand the Slack
 format receives plain text.
 
-For aligned columns in a table Slack cannot show natively, use space-padded
-text inside a fenced code block. Put
-both fences on their own lines, with real line breaks between the rows:
+Use fenced code blocks for code, logs, and other monospace text. Put both
+fences on their own lines, with real line breaks between the lines:
 
 ````markdown
-Current values:
+Deploy log:
 
 ```
-  name   value
-  alpha  10
-  beta   20
+  step     result
+  build    ok
+  migrate  ok
 ```
 ````
 
 Indentation inside a fence is preserved; it is not required to create a code
-block. Keep existing column padding when editing. Input uses CommonMark/GFM
-syntax (`**bold**`, `~~strikethrough~~`), not Slack's mrkdwn syntax.
+block. Keep existing padding when editing. Input uses CommonMark/GFM syntax
+(`**bold**`, `~~strikethrough~~`), not Slack's mrkdwn syntax.
 
 The `copy_slack` MCP tool returns `formatting` counts and `warnings`. Set
-`expected_code_blocks: 1` for a message with one fenced table: a mismatch
-returns an error before changing the clipboard. `preview: true` reports the
-same counts and warnings without copying. `clippy --verbose md2slack` reports
-counts too, and the CLI always prints formatting warnings.
+`expected_native_tables` to the number of tables that must paste as tables,
+and `expected_code_blocks` to the number of fenced blocks: a mismatch returns
+an error before changing the clipboard. `preview: true` reports the same
+counts and warnings without copying. The CLI takes the same options as
+`--preview`, `--expected-native-tables`, and `--expected-code-blocks`;
+`clippy --verbose md2slack` reports counts on a normal copy, and the CLI always
+prints formatting warnings.
 
 These counts describe generated formatting, not a verified Slack paste. Use
 normal Command-V. Plain-text clipboard reads omit formatting and fence markers,
-so they cannot verify code blocks. If the counts are correct but the paste
-is wrong, inspect the clipboard/paste path before changing the Markdown.
+so they cannot verify tables or code blocks. If the counts are correct but the
+paste is wrong, inspect the clipboard/paste path before changing the Markdown.
 The MCP tool and CLI use the same renderer.
 
 ### 10. Teams-Ready Markdown

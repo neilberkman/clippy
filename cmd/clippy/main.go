@@ -411,7 +411,9 @@ Examples:
 }
 
 func newMD2SlackCommand() *cobra.Command {
-	return &cobra.Command{
+	var preview bool
+	var expectedCodeBlocks, expectedNativeTables int
+	command := &cobra.Command{
 		Use:   "md2slack [file.md]",
 		Short: "Render Markdown for native Slack paste",
 		Long: `Render Markdown and place it on the clipboard in Slack's own message format.
@@ -420,45 +422,80 @@ Reads the named file, piped stdin, or the current clipboard contents.
 
 Pasting into a Slack composer produces native formatting — bold, italic,
 strikethrough, inline code, code blocks, bulleted and numbered lists, block
-quotes, links, and tables — exactly as if the message had been composed in
-Slack, because the clipboard carries the same editor state Slack itself writes.
+quotes, links, and tables — because the clipboard carries the same message
+format Slack itself writes when you copy a message.
 
-A Markdown pipe table becomes a native Slack table. Slack allows one per
-message, outside lists and quotes, with at most 100 rows, 20 columns, and
-10,000 characters of cell text; other tables become unaligned text rows. Some
-Slack composers paste a table natively only when it is the whole message.
-Slack has no image or horizontal-rule construct: images become links, and
-rules become a divider line. Applications that do not understand the Slack
-format receive plain text.
+A Markdown pipe table becomes a native Slack table. Every table outside lists
+and quotes becomes one, as long as it has at most 100 rows and 20 columns and
+the message's tables hold at most 10,000 characters of cell text in total.
+Any other table becomes text rows separated by pipes, and a table_flattened
+warning names the table, says why, and says what to change. Older Slack
+composers attach a pasted table only when it is the whole message and paste
+tables among other content as text rows (warning table_needs_inline_support);
+there, copy each table as a separate message.
 
-For aligned columns, use space-padded text inside a fenced code block, with
-each fence on its own line. Content indentation is preserved, not required.
-Use CommonMark/GFM syntax, including **bold** and ~~strikethrough~~.
+Use fenced code blocks for code, logs, and other monospace text, with each
+fence on its own line; indentation inside a fence is preserved. Slack has no
+image or horizontal-rule construct: images become links, and rules become a
+divider line. Applications that do not understand the Slack format receive
+plain text. Use CommonMark/GFM syntax, including **bold** and ~~strikethrough~~.
+
+--preview prints the formatting counts and warnings without changing the
+clipboard. --expected-native-tables and --expected-code-blocks fail without
+copying when the rendered count differs. The copy_slack MCP tool uses the same
+renderer and checks.
 
 Examples:
   clippy md2slack notes.md
   cat release-notes.md | clippy md2slack
-  clippy md2slack            # renders Markdown already on the clipboard`,
-		Args: cobra.MaximumNArgs(1),
+  clippy md2slack            # renders Markdown already on the clipboard
+  clippy md2slack --preview notes.md
+  clippy md2slack --expected-native-tables 2 report.md`,
+		Args:          cobra.MaximumNArgs(1),
+		SilenceUsage:  true,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			markdown, err := markdownInput(args)
 			if err != nil {
 				return err
 			}
-			report, err := clippy.CopySlackWithOptions(markdown, clippy.SlackCopyOptions{})
+			opts := clippy.SlackCopyOptions{Preview: preview}
+			if cmd.Flags().Changed("expected-code-blocks") {
+				opts.ExpectedCodeBlocks = &expectedCodeBlocks
+			}
+			if cmd.Flags().Changed("expected-native-tables") {
+				opts.ExpectedNativeTables = &expectedNativeTables
+			}
+			report, err := clippy.CopySlackWithOptions(markdown, opts)
+			out := cmd.ErrOrStderr()
+			if preview {
+				out = cmd.OutOrStdout()
+			}
+			printf := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format, a...) }
+			if report != nil {
+				if preview {
+					printf("Preview only; clipboard unchanged.\n")
+				}
+				if preview || verbose {
+					printf("Generated %d code blocks (%d lines), %d inline code spans, %d tables (%d native); Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.InlineCodeSpans, report.Formatting.Tables, report.Formatting.NativeTables)
+				}
+				for _, warning := range report.Warnings {
+					printf("Warning [%s]: %s\n", warning.Code, warning.Message)
+				}
+			}
 			if err != nil {
 				return err
 			}
-			for _, warning := range report.Warnings {
-				cmd.PrintErrf("Warning [%s]: %s\n", warning.Code, warning.Message)
-			}
-			if verbose {
-				fmt.Fprintln(os.Stderr, "✅ Rendered Markdown as a Slack message")
-				cmd.PrintErrf("Generated %d code blocks (%d lines), %d inline code spans, %d tables (%d native); Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.InlineCodeSpans, report.Formatting.Tables, report.Formatting.NativeTables)
+			if verbose && !preview {
+				printf("✅ Rendered Markdown as a Slack message\n")
 			}
 			return nil
 		},
 	}
+	command.Flags().BoolVar(&preview, "preview", false, "Print formatting counts and warnings without changing the clipboard")
+	command.Flags().IntVar(&expectedNativeTables, "expected-native-tables", 0, "Copy only if the message renders this many native Slack tables")
+	command.Flags().IntVar(&expectedCodeBlocks, "expected-code-blocks", 0, "Copy only if the message renders this many code blocks")
+	return command
 }
 
 // clearClipboard clears the clipboard (common function for DRY code)

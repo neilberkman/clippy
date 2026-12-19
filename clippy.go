@@ -230,9 +230,12 @@ func CopySlack(markdown string) error {
 }
 
 // SlackCopyOptions controls validation and whether to write the clipboard.
+// ExpectedCodeBlocks and ExpectedNativeTables, when set, must match the
+// rendered counts or nothing is copied.
 type SlackCopyOptions struct {
-	Preview            bool
-	ExpectedCodeBlocks *int
+	Preview              bool
+	ExpectedCodeBlocks   *int
+	ExpectedNativeTables *int
 }
 
 // SlackCopyResult reports what was generated and whether it was copied.
@@ -253,13 +256,16 @@ func copySlackWithOptions(markdown string, opts SlackCopyOptions, copyMessage fu
 	if opts.ExpectedCodeBlocks != nil && *opts.ExpectedCodeBlocks < 0 {
 		return nil, fmt.Errorf("expected_code_blocks must be a non-negative integer")
 	}
+	if opts.ExpectedNativeTables != nil && *opts.ExpectedNativeTables < 0 {
+		return nil, fmt.Errorf("expected_native_tables must be a non-negative integer")
+	}
 	message, err := transform.MarkdownToSlack(markdown)
 	if err != nil {
 		return nil, fmt.Errorf("could not render markdown for Slack: %w", err)
 	}
 	result := &SlackCopyResult{Formatting: message.Formatting, Warnings: message.Warnings}
-	if opts.ExpectedCodeBlocks != nil && message.Formatting.CodeBlocks != *opts.ExpectedCodeBlocks {
-		return result, fmt.Errorf("expected %d code blocks, rendered %d; clipboard unchanged. Put three-backtick fences on their own lines around each non-empty code block, with real newlines; Markdown pipe tables and inline backticks do not create code blocks", *opts.ExpectedCodeBlocks, message.Formatting.CodeBlocks)
+	if err := checkSlackCounts(message.Formatting, opts); err != nil {
+		return result, err
 	}
 	if opts.Preview {
 		return result, nil
@@ -270,6 +276,29 @@ func copySlackWithOptions(markdown string, opts SlackCopyOptions, copyMessage fu
 	}
 	result.Copied = true
 	return result, nil
+}
+
+func checkSlackCounts(formatting transform.SlackFormatting, opts SlackCopyOptions) error {
+	var mismatches, hints []string
+	if opts.ExpectedCodeBlocks != nil && formatting.CodeBlocks != *opts.ExpectedCodeBlocks {
+		mismatches = append(mismatches, fmt.Sprintf("expected %d code blocks, rendered %d", *opts.ExpectedCodeBlocks, formatting.CodeBlocks))
+		hints = append(hints, "Put three-backtick fences on their own lines around each non-empty code block, with real newlines; Markdown pipe tables and inline backticks do not create code blocks.")
+	}
+	if opts.ExpectedNativeTables != nil && formatting.NativeTables != *opts.ExpectedNativeTables {
+		mismatches = append(mismatches, fmt.Sprintf("expected %d native tables, rendered %d", *opts.ExpectedNativeTables, formatting.NativeTables))
+		switch {
+		case formatting.NativeTables > *opts.ExpectedNativeTables:
+			hints = append(hints, "Every pipe table outside lists and quotes and within Slack's limits becomes a native table.")
+		case formatting.Tables > formatting.NativeTables:
+			hints = append(hints, "Each table_flattened warning names a table that became text rows, why, and what to change.")
+		default:
+			hints = append(hints, fmt.Sprintf("Found %d pipe tables. A pipe table needs a header row, a delimiter row such as |---|---|, and each row on its own line, with real newlines.", formatting.Tables))
+		}
+	}
+	if len(mismatches) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s; clipboard unchanged. %s", strings.Join(mismatches, "; "), strings.Join(hints, " "))
 }
 
 // CopyEmail renders explicit email regions and copies HTML, RTF, and plain

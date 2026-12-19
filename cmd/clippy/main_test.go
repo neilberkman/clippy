@@ -224,6 +224,56 @@ func TestMD2SlackCommand(t *testing.T) {
 	}
 }
 
+func TestMD2SlackPreviewAndChecks(t *testing.T) {
+	markdownFile := filepath.Join(t.TempDir(), "tables.md")
+	markdown := "| a | b |\n|---|---|\n| 1 | 2 |\n\n- item\n\n  | c |\n  |---|\n  | 3 |\n\n| d |\n|---|\n| 4 |\n"
+	if err := os.WriteFile(markdownFile, []byte(markdown), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flattened := "Warning [table_flattened]: Table 2 of 3 became text rows separated by pipes: it is inside a list"
+
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantErr    bool
+		wantStdout []string
+		wantStderr []string
+	}{
+		{"preview", []string{"--preview"}, false, []string{"Preview only; clipboard unchanged.", "Generated 0 code blocks (0 lines), 0 inline code spans, 3 tables (2 native)", flattened, "Warning [table_needs_inline_support]: Tables 1 and 3"}, nil},
+		{"preview with a passing check", []string{"--preview", "--expected-native-tables", "2", "--expected-code-blocks", "0"}, false, []string{"3 tables (2 native)"}, nil},
+		{"failing check", []string{"--expected-native-tables", "3"}, true, nil, []string{flattened, "Error: expected 3 native tables, rendered 2; clipboard unchanged."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := clipboard.CopyText("placeholder"); err != nil {
+				t.Fatalf("seed clipboard: %v", err)
+			}
+			cmd := exec.Command("./clippy_test", append(append([]string{"md2slack"}, tc.args...), markdownFile)...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error = %v\nstdout: %s\nstderr: %s", err, tc.wantErr, stdout.String(), stderr.String())
+			}
+			for _, want := range tc.wantStdout {
+				if !strings.Contains(stdout.String(), want) {
+					t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
+				}
+			}
+			for _, want := range tc.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stderr.String(), "Usage:") || strings.Count(stderr.String(), "Error:") > 1 {
+				t.Errorf("error output repeats itself or prints usage:\n%s", stderr.String())
+			}
+			if text, _ := clipboard.GetText(); text != "placeholder" {
+				t.Errorf("clipboard changed to %q", text)
+			}
+		})
+	}
+}
+
 func TestMultipleFiles(t *testing.T) {
 	t.Run("copy multiple files", func(t *testing.T) {
 		cmd := exec.Command("./clippy_test", "--verbose", "../../test-files/minimal.png", "../../test-files/sample.txt")

@@ -67,3 +67,47 @@ func TestSlackCopyReportsWriteOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestSlackCopyChecksNativeTables(t *testing.T) {
+	twoTables := "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |"
+	inList := "- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |"
+	for _, tc := range []struct {
+		name       string
+		markdown   string
+		tables     int
+		codeBlocks *int
+		wantErr    string
+	}{
+		{"two native tables", twoTables, 2, nil, ""},
+		{"table in a list is not native", inList, 1, nil, "expected 1 native tables, rendered 0; clipboard unchanged. Each table_flattened warning names a table that became text rows, why, and what to change."},
+		{"more tables than expected", twoTables, 1, nil, "expected 1 native tables, rendered 2; clipboard unchanged. Every pipe table outside lists and quotes and within Slack's limits becomes a native table."},
+		{"no pipe table", "| a | b | without a delimiter row", 1, nil, "expected 1 native tables, rendered 0; clipboard unchanged. Found 0 pipe tables. A pipe table needs a header row, a delimiter row such as |---|---|, and each row on its own line, with real newlines."},
+		{"both counts wrong", twoTables, 1, new(int(1)), "expected 1 code blocks, rendered 0; expected 1 native tables, rendered 2; clipboard unchanged."},
+		{"negative", twoTables, -1, nil, "expected_native_tables must be a non-negative integer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes int
+			report, err := copySlackWithOptions(tc.markdown, SlackCopyOptions{
+				ExpectedNativeTables: &tc.tables, ExpectedCodeBlocks: tc.codeBlocks,
+			}, func(_, blockKit, _ string) error {
+				writes++
+				if strings.Count(blockKit, `"type":"table"`) != tc.tables {
+					t.Errorf("block kit = %s", blockKit)
+				}
+				return nil
+			})
+			if tc.wantErr == "" {
+				if err != nil || writes != 1 || !report.Copied || report.Formatting.NativeTables != tc.tables {
+					t.Fatalf("err = %v, writes = %d, report = %+v", err, writes, report)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want prefix %q", err, tc.wantErr)
+			}
+			if writes != 0 || (report != nil && report.Copied) {
+				t.Fatalf("clipboard written despite failed check: writes = %d, report = %+v", writes, report)
+			}
+		})
+	}
+}

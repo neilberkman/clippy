@@ -83,21 +83,25 @@
     },
     {
       "name": "copy_slack",
-      "description": "Copy CommonMark/GFM Markdown to the macOS clipboard as a native Slack message, preserving bold, italic, strike, inline code, code blocks, lists, quotes, links, and tables. Prefer this over clipboard_copy for Slack; it never sends or posts. Input is Markdown, not Slack mrkdwn: use **bold** and ~~strike~~. For multiline code or aligned columns, put triple-backtick fences on their own lines with real newlines, and pad columns with spaces inside the fence. Content indentation is preserved but is not required for a code block. A Markdown pipe table becomes a native Slack table. Slack allows one per message, outside lists and quotes, with at most 100 rows, 20 columns, and 10,000 characters of cell text; other tables become unaligned text rows (warning table_flattened). Some Slack composers paste a table natively only when it is the whole message, and paste it as text rows when it is surrounded by other content (warning table_needs_inline_support). Set expected_code_blocks when intending code blocks (e.g. 1 for one fenced table); a mismatch fails before copying. Use preview=true to inspect formatting counts and warnings without changing the clipboard. Success confirms copying, not Slack's rendering. Paste with normal Command-V. Plain-text clipboard reads omit formatting and fence markers; they cannot verify Slack formatting. If reported code blocks are correct but the paste is wrong, investigate the clipboard/paste path instead of removing fences or switching to plain-text copy. The md2slack CLI uses the same renderer.",
+      "description": "Copy CommonMark/GFM Markdown to the macOS clipboard as a native Slack message: bold, italic, strike, inline code, code blocks, lists, quotes, links, and tables. Prefer this over clipboard_copy for Slack; it never sends or posts. Input is Markdown, not Slack mrkdwn: use **bold** and ~~strike~~, with real newlines. Tables: a GFM pipe table (a header row, a delimiter row such as |---|---|, then one row per line) pastes as a native Slack table. Every table outside lists and quotes becomes one, as long as it has at most 100 rows and 20 columns and the message's tables hold at most 10,000 characters of cell text in total. Any other table becomes text rows separated by pipes, with a table_flattened warning that names the table by position, gives the reason (in_list, in_quote, or over_limit), and says what to change. Older Slack composers attach a pasted table only when it is the whole message, and paste tables among other content as text rows (warning table_needs_inline_support); there, copy each table as a separate message. Code: put triple-backtick fences on their own lines. Use code blocks for code, logs, and other monospace text, not to lay out tables; indentation inside a fence is preserved. Checks: expected_native_tables and expected_code_blocks fail before copying when the rendered count differs. preview=true reports formatting counts and warnings without changing the clipboard. Success confirms copying, not Slack's rendering. Paste with normal Command-V. Plain-text clipboard reads omit formatting and fence markers; they cannot verify Slack formatting. If the reported counts are right but the paste is wrong, investigate the clipboard/paste path instead of changing the Markdown or switching to plain-text copy. The md2slack CLI uses the same renderer, with --preview and the same checks.",
       "parameters": {
         "type": "object",
         "properties": {
           "markdown": {
             "type": "string",
-            "description": "Message in CommonMark/GFM Markdown. Code block example (newlines between each line): Before\n\n```\n  name   value\n  alpha  10\n```\n\nAfter. Fence only the code/table, not the entire message. Preserve existing padding when editing."
+            "description": "Message in CommonMark/GFM Markdown, with real newlines. Table example: Results:\n\n| name | value |\n|---|---|\n| alpha | 10 |\n\nCode block example: ```\ngit status\n``` with each fence on its own line. Fence only code, not the entire message. Preserve existing padding inside fences when editing."
           },
           "preview": {
             "type": "boolean",
-            "description": "Render and report formatting counts and warnings without changing the clipboard (default false). This is not a visual preview of a Slack paste."
+            "description": "Render and report formatting counts (code_blocks, code_lines, inline_code_spans, tables, native_tables) and warnings without changing the clipboard (default false). This is not a visual preview of a Slack paste."
           },
           "expected_code_blocks": {
             "type": "integer",
-            "description": "Expected number of rendered code blocks (non-negative integer). Set this when intending code blocks, such as 1 for one fenced table. A mismatch returns an error and leaves the clipboard unchanged; omitted means no count check."
+            "description": "Expected number of rendered code blocks (non-negative integer). Set this when the message has fenced code. A mismatch returns an error and leaves the clipboard unchanged; omitted means no count check."
+          },
+          "expected_native_tables": {
+            "type": "integer",
+            "description": "Expected number of native Slack tables (non-negative integer). Set this when the message has pipe tables that must paste as tables, such as 2 for two tables. A mismatch returns an error, with a table_flattened warning for each table that became text rows, and leaves the clipboard unchanged; omitted means no count check."
           }
         },
         "required": ["markdown"]

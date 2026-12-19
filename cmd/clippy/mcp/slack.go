@@ -25,8 +25,9 @@ func handleCopySlack(_ context.Context, request mcp.CallToolRequest) (*mcp.CallT
 	}
 
 	report, copyErr := clippy.CopySlackWithOptions(args.Markdown, clippy.SlackCopyOptions{
-		Preview:            args.Preview,
-		ExpectedCodeBlocks: args.ExpectedCodeBlocks,
+		Preview:              args.Preview,
+		ExpectedCodeBlocks:   args.ExpectedCodeBlocks,
+		ExpectedNativeTables: args.ExpectedNativeTables,
 	})
 	result := struct {
 		CopyResult

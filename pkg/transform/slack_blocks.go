@@ -2,6 +2,7 @@ package transform
 
 import (
 	"crypto/rand"
+	"fmt"
 	"strings"
 	"unicode/utf16"
 
@@ -14,13 +15,26 @@ const (
 	slackTableMaxCharacters = 10000
 )
 
+const (
+	slackTableInList    = "in_list"
+	slackTableInQuote   = "in_quote"
+	slackTableOverLimit = "over_limit"
+)
+
 type slackTable struct {
-	start int
-	end   int
-	block map[string]any
+	start            int
+	end              int
+	block            map[string]any
+	rows             int
+	columns          int
+	characters       int
+	charactersBefore int
+	inList           bool
+	inQuote          bool
+	native           bool
 }
 
-func (r *slackRenderer) tableBlock(table *extast.Table) (map[string]any, bool) {
+func (r *slackRenderer) measureTable(table *extast.Table) slackTable {
 	var rows [][]any
 	columns, characters := 0, 0
 	for row := table.FirstChild(); row != nil; row = row.NextSibling() {
@@ -42,15 +56,83 @@ func (r *slackRenderer) tableBlock(table *extast.Table) (map[string]any, bool) {
 		columns = max(columns, len(cells))
 		rows = append(rows, cells)
 	}
-	if len(rows) == 0 || len(rows) > slackTableMaxRows || columns > slackTableMaxColumns || characters > slackTableMaxCharacters {
-		return nil, false
-	}
 	for i := range rows {
 		for len(rows[i]) < columns {
 			rows[i] = append(rows[i], nil)
 		}
 	}
-	return map[string]any{"type": "table", "block_id": slackBlockID(), "rows": rows}, true
+	return slackTable{
+		block:      map[string]any{"type": "table", "block_id": slackBlockID(), "rows": rows},
+		rows:       len(rows),
+		columns:    columns,
+		characters: characters,
+	}
+}
+
+func (t slackTable) withinSizeLimits() bool {
+	return t.rows <= slackTableMaxRows && t.columns <= slackTableMaxColumns && t.characters <= slackTableMaxCharacters
+}
+
+func slackTableName(number, total int) string {
+	if total == 1 {
+		return "The table"
+	}
+	return fmt.Sprintf("Table %d of %d", number, total)
+}
+
+func (t slackTable) flattenedWarning(number, total int) SlackWarning {
+	var reason string
+	var problems, fixes []string
+	add := func(code, problem, fix string) {
+		if reason == "" {
+			reason = code
+		}
+		problems = append(problems, problem)
+		fixes = append(fixes, fix)
+	}
+	if t.rows > slackTableMaxRows {
+		add(slackTableOverLimit, fmt.Sprintf("it has %d rows, and a Slack table holds at most %d", t.rows, slackTableMaxRows), fmt.Sprintf("split it into tables of at most %d rows", slackTableMaxRows))
+	}
+	if t.columns > slackTableMaxColumns {
+		add(slackTableOverLimit, fmt.Sprintf("it has %d columns, and a Slack table holds at most %d", t.columns, slackTableMaxColumns), fmt.Sprintf("cut it to at most %d columns", slackTableMaxColumns))
+	}
+	if t.characters > slackTableMaxCharacters {
+		add(slackTableOverLimit, fmt.Sprintf("its cells hold %d characters of text, and Slack allows %d across all tables in a message", t.characters, slackTableMaxCharacters), "split it across messages or shorten its cells")
+	}
+	switch {
+	case t.inList:
+		add(slackTableInList, "it is inside a list, and Slack places tables only outside lists and quotes", "move it out of the list")
+	case t.inQuote:
+		add(slackTableInQuote, "it is inside a quote, and Slack places tables only outside lists and quotes", "move it out of the quote")
+	}
+	if reason == "" {
+		add(slackTableOverLimit, fmt.Sprintf("its %d characters of cell text would bring this message's native tables to %d, and Slack allows %d across all tables in a message", t.characters, t.charactersBefore+t.characters, slackTableMaxCharacters), "copy it as a separate message, or move some of its contents into prose")
+	}
+	return SlackWarning{
+		Code:    "table_flattened",
+		Message: fmt.Sprintf("%s became text rows separated by pipes: %s. To make it a native table, %s.", slackTableName(number, total), strings.Join(problems, "; "), strings.Join(fixes, " and ")),
+		Table:   number,
+		Reason:  reason,
+	}
+}
+
+func slackInlineSupportWarning(native []int, total int) SlackWarning {
+	if len(native) == 1 {
+		return SlackWarning{
+			Code:    "table_needs_inline_support",
+			Message: fmt.Sprintf("%s pastes as a native table in Slack composers that place tables among other content. Older Slack composers attach a pasted table only when it is the whole message, and paste this one as text rows. If it arrives as text rows, copy the table as a separate message.", slackTableName(native[0], total)),
+			Table:   native[0],
+		}
+	}
+	names := make([]string, len(native))
+	for i, number := range native {
+		names[i] = fmt.Sprint(number)
+	}
+	list := strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return SlackWarning{
+		Code:    "table_needs_inline_support",
+		Message: fmt.Sprintf("Tables %s paste as native tables in Slack composers that place tables among other content. Older Slack composers attach a pasted table only when it is the whole message, and paste these as text rows. If they arrive as text rows, copy each table as a separate message.", list),
+	}
 }
 
 func slackTableCell(elements []map[string]any) any {
@@ -66,12 +148,19 @@ func slackTableCell(elements []map[string]any) any {
 
 func (r *slackRenderer) blockKit() []any {
 	var blocks []any
-	if before := slackRichTextElements(r.ops[:r.table.start]); len(before) > 0 {
-		blocks = append(blocks, slackRichText(before...))
+	position := 0
+	for _, table := range r.tables {
+		if !table.native {
+			continue
+		}
+		if text := slackRichTextElements(r.ops[position:table.start]); len(text) > 0 {
+			blocks = append(blocks, slackRichText(text...))
+		}
+		blocks = append(blocks, table.block)
+		position = table.end
 	}
-	blocks = append(blocks, r.table.block)
-	if after := slackRichTextElements(r.ops[r.table.end:]); len(after) > 0 {
-		blocks = append(blocks, slackRichText(after...))
+	if text := slackRichTextElements(r.ops[position:]); len(text) > 0 {
+		blocks = append(blocks, slackRichText(text...))
 	}
 	return blocks
 }

@@ -448,40 +448,122 @@ func TestSlackQuotedListAndCodeCarryBorder(t *testing.T) {
 	}
 }
 
-func TestSlackOnlyFirstTableIsNative(t *testing.T) {
-	message, blocks := renderSlackBlocks(t, "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |")
-	if message.Formatting.Tables != 2 || message.Formatting.NativeTables != 1 {
-		t.Errorf("formatting = %+v", message.Formatting)
-	}
-	if len(blocks) != 2 || blocks[0]["type"] != "table" || blocks[1]["type"] != "rich_text" {
-		t.Fatalf("blocks = %s", jsonOf(t, blocks))
-	}
-	if got := jsonOf(t, blocks[1]); !strings.Contains(got, `"text":"c","type":"text"`) || !strings.Contains(got, `3  |  4`) {
-		t.Errorf("second table not kept as text rows: %s", got)
-	}
-	codes := map[string]bool{}
-	for _, warning := range message.Warnings {
-		codes[warning.Code] = true
-	}
-	if !codes["table_flattened"] || !codes["table_needs_inline_support"] {
-		t.Errorf("warnings = %+v", message.Warnings)
-	}
+// Slack's composer pastes and sends several tables in one message: checked by
+// pasting two table blocks, alone and between text, into the channel and
+// thread composers.
+func TestSlackEveryTopLevelTableIsNative(t *testing.T) {
+	t.Run("two tables", func(t *testing.T) {
+		message, blocks := renderSlackBlocks(t, "| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |")
+		if message.Formatting.Tables != 2 || message.Formatting.NativeTables != 2 {
+			t.Errorf("formatting = %+v", message.Formatting)
+		}
+		if len(blocks) != 2 || blocks[0]["type"] != "table" || blocks[1]["type"] != "table" {
+			t.Fatalf("blocks = %s", jsonOf(t, blocks))
+		}
+		if got := jsonOf(t, blocks[1]["rows"]); !strings.Contains(got, `"text":"c"`) || !strings.Contains(got, `"text":"4","type":"raw_text"`) {
+			t.Errorf("second table block = %s", got)
+		}
+		want := []SlackWarning{{Code: "table_needs_inline_support", Message: "Tables 1 and 2 paste as native tables in Slack composers that place tables among other content. Older Slack composers attach a pasted table only when it is the whole message, and paste these as text rows. If they arrive as text rows, copy each table as a separate message."}}
+		if got := jsonOf(t, message.Warnings); got != jsonOf(t, want) {
+			t.Errorf("warnings = %s", got)
+		}
+	})
+
+	t.Run("tables between text", func(t *testing.T) {
+		message, blocks := renderSlackBlocks(t, "First:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSecond:\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\nEnd.")
+		var types []any
+		for _, block := range blocks {
+			types = append(types, block["type"])
+		}
+		if got := jsonOf(t, types); got != `["rich_text","table","rich_text","table","rich_text"]` {
+			t.Fatalf("block types = %s", got)
+		}
+		if got := jsonOf(t, blocks[2]["elements"]); got != `[{"elements":[{"text":"Second:\n","type":"text"}],"type":"rich_text_section"}]` {
+			t.Errorf("text between tables = %s", got)
+		}
+		if message.Formatting.NativeTables != 2 || len(message.Warnings) != 1 || message.Warnings[0].Code != "table_needs_inline_support" {
+			t.Errorf("formatting = %+v, warnings = %+v", message.Formatting, message.Warnings)
+		}
+	})
 }
 
-func TestSlackTableOverLimitsStaysText(t *testing.T) {
+func TestSlackTableFlattenedWarnings(t *testing.T) {
+	table := "| a | b |\n|---|---|\n| 1 | 2 |"
 	wide := "|" + strings.Repeat(" h |", slackTableMaxColumns+1) + "\n|" + strings.Repeat("---|", slackTableMaxColumns+1)
 	long := "| a | b |\n|---|---|\n" + strings.Repeat("| 1 | 2 |\n", slackTableMaxRows)
 	dense := "| a |\n|---|\n| " + strings.Repeat("x", slackTableMaxCharacters) + " |"
-	for name, markdown := range map[string]string{"columns": wide, "rows": long, "characters": dense} {
-		t.Run(name, func(t *testing.T) {
-			message, blocks := renderSlackBlocks(t, markdown)
-			if blocks != nil || message.Formatting.NativeTables != 0 {
-				t.Errorf("table over Slack's limits became a table block: %+v", message.Formatting)
+	half := "| a |\n|---|\n| " + strings.Repeat("x", slackTableMaxCharacters/2) + " |"
+	cases := []struct {
+		name    string
+		input   string
+		native  int
+		warning SlackWarning
+	}{
+		{"inside a list", "- item\n\n  " + strings.ReplaceAll(table, "\n", "\n  "), 0, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "in_list",
+			Message: "The table became text rows separated by pipes: it is inside a list, and Slack places tables only outside lists and quotes. To make it a native table, move it out of the list.",
+		}},
+		{"inside a quote", "> " + strings.ReplaceAll(table, "\n", "\n> "), 0, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "in_quote",
+			Message: "The table became text rows separated by pipes: it is inside a quote, and Slack places tables only outside lists and quotes. To make it a native table, move it out of the quote.",
+		}},
+		{"too many rows", long, 0, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "over_limit",
+			Message: "The table became text rows separated by pipes: it has 101 rows, and a Slack table holds at most 100. To make it a native table, split it into tables of at most 100 rows.",
+		}},
+		{"too many columns", wide, 0, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "over_limit",
+			Message: "The table became text rows separated by pipes: it has 21 columns, and a Slack table holds at most 20. To make it a native table, cut it to at most 20 columns.",
+		}},
+		{"too much text in one table", dense, 0, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "over_limit",
+			Message: "The table became text rows separated by pipes: its cells hold 10001 characters of text, and Slack allows 10000 across all tables in a message. To make it a native table, split it across messages or shorten its cells.",
+		}},
+		{"too much text across tables", half + "\n\n" + half + "\n\n" + table, 2, SlackWarning{
+			Code: "table_flattened", Table: 2, Reason: "over_limit",
+			Message: "Table 2 of 3 became text rows separated by pipes: its 5001 characters of cell text would bring this message's native tables to 10002, and Slack allows 10000 across all tables in a message. To make it a native table, copy it as a separate message, or move some of its contents into prose.",
+		}},
+		{"over a limit and inside a list", "- item\n\n  " + strings.ReplaceAll(wide, "\n", "\n  ") + "\n\n" + table, 1, SlackWarning{
+			Code: "table_flattened", Table: 1, Reason: "over_limit",
+			Message: "Table 1 of 2 became text rows separated by pipes: it has 21 columns, and a Slack table holds at most 20; it is inside a list, and Slack places tables only outside lists and quotes. To make it a native table, cut it to at most 20 columns and move it out of the list.",
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			message, blocks := renderSlackBlocks(t, tc.input)
+			if message.Formatting.NativeTables != tc.native {
+				t.Errorf("native tables = %d, want %d", message.Formatting.NativeTables, tc.native)
 			}
-			if len(message.Warnings) != 1 || message.Warnings[0].Code != "table_flattened" {
-				t.Errorf("warnings = %+v", message.Warnings)
+			var tableBlocks int
+			for _, block := range blocks {
+				if block["type"] == "table" {
+					tableBlocks++
+				}
+			}
+			if tableBlocks != tc.native {
+				t.Errorf("table blocks = %d, want %d", tableBlocks, tc.native)
+			}
+			var flattened []SlackWarning
+			for _, warning := range message.Warnings {
+				if warning.Code == "table_flattened" {
+					flattened = append(flattened, warning)
+				}
+			}
+			if len(flattened) != 1 || flattened[0] != tc.warning {
+				t.Errorf("table_flattened warnings = %s\nwant %s", jsonOf(t, flattened), jsonOf(t, tc.warning))
 			}
 		})
+	}
+}
+
+func TestSlackInlineSupportWarningNamesTheTable(t *testing.T) {
+	message, _ := renderSlackBlocks(t, "- item\n\n  | a |\n  |---|\n  | 1 |\n\n| b |\n|---|\n| 2 |")
+	want := SlackWarning{
+		Code: "table_needs_inline_support", Table: 2,
+		Message: "Table 2 of 2 pastes as a native table in Slack composers that place tables among other content. Older Slack composers attach a pasted table only when it is the whole message, and paste this one as text rows. If it arrives as text rows, copy the table as a separate message.",
+	}
+	if len(message.Warnings) != 2 || message.Warnings[1] != want {
+		t.Errorf("warnings = %s", jsonOf(t, message.Warnings))
 	}
 }
 

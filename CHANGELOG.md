@@ -4,11 +4,26 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+### Changed
+
+- **Every Markdown table pastes as a native Slack table** — `clippy md2slack` and `copy_slack` now make every pipe table outside lists and quotes a native Slack table, not only the first. 1.11.0 assumed Slack allows one table per message. Pasting two tables into Slack's channel and thread composers, both alone and between text, produced two native tables, and both kept their layout when sent. Slack's documented limits still apply: at most 100 rows and 20 columns per table, and 10,000 characters of cell text across all tables in a message.
+- **Table warnings name the table and the fix** — a `table_flattened` warning is now issued for each table that becomes text rows. It carries the table's position in the message (`table`) and the reason (`reason`: `in_list`, `in_quote`, or `over_limit`), and says what to change. `table_needs_inline_support` names the native tables. Neither warning recommends a fenced code block as a table substitute any more.
+- The `copy_slack` tool and parameter descriptions, `md2slack --help`, and the README now agree on native tables, Slack's limits, and older composers. They recommend code blocks for code and other monospace text, not for laying out tables.
+
+### Added
+
+- `expected_native_tables` for `copy_slack`: copying fails, and the clipboard is left unchanged, unless the message renders that many native tables, the same way `expected_code_blocks` works. The error says why tables became text rows, or that no pipe table was found.
+- `clippy md2slack --preview` prints the same formatting counts and warnings that `copy_slack` returns with `preview: true`, without changing the clipboard. `--expected-native-tables` and `--expected-code-blocks` run the same checks as the MCP tool.
+
+### Fixed
+
+- `md2slack` prints an error once, without the command's usage text.
+
 ## [1.11.0] - 2026-12-16
 
 ### Added
 
-- **Native Slack tables** — `clippy md2slack` and `copy_slack` turn a Markdown pipe table into a real Slack table instead of text rows separated by pipes. Slack writes a message with a table to the clipboard as Block Kit blocks under `slack/block-kit` as well as its Quill Delta, and its composer reads the blocks first; clippy now writes both. Slack allows one table per message, outside lists and quotes, with at most 100 rows, 20 columns, and 10,000 characters of cell text; other tables stay text rows, with a `table_flattened` warning. Some Slack composers paste a table natively only when it is the whole message, so a table among other content gets a `table_needs_inline_support` warning. The formatting report adds `native_tables`
+- **Native Slack tables** — `clippy md2slack` and `copy_slack` turn a Markdown pipe table into a real Slack table instead of text rows separated by pipes. Slack writes a message with a table to the clipboard as Block Kit blocks under `slack/block-kit` as well as its Quill Delta, and its composer reads the blocks first; clippy now writes both. Slack allows one table per message, outside lists and quotes, with at most 100 rows, 20 columns, and 10,000 characters of cell text; other tables stay text rows, with a `table_flattened` warning. Some Slack composers paste a table natively only when it is the whole message, so a table among other content gets a `table_needs_inline_support` warning. The formatting report adds `native_tables`.
 
 ## [1.10.1] - 2026-12-04
 
