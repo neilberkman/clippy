@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/neilberkman/clippy"
+	"github.com/neilberkman/clippy/internal/testenv"
 )
 
 // pasteContext describes what pasty left behind, so a paste test that fails
@@ -39,10 +39,13 @@ func TestMain(m *testing.M) {
 		panic("Failed to build clippy test binary: " + err.Error())
 	}
 
+	restore := testenv.Isolate()
+
 	// Run tests
 	code := m.Run()
 
 	// Cleanup
+	restore()
 	_ = os.Remove("pasty_test")
 	_ = os.Remove("clippy_test")
 
@@ -89,9 +92,6 @@ func TestPastyWithTextClipboard(t *testing.T) {
 		t.Fatalf("Failed to clear clipboard: %v", err)
 	}
 
-	// Small delay to ensure clipboard is cleared
-	time.Sleep(100 * time.Millisecond)
-
 	// First, put some text on the clipboard using clippy
 	clippyCmd := exec.Command("./clippy_test", "--verbose")
 	clippyCmd.Stdin = strings.NewReader("Test text content for pasty")
@@ -104,9 +104,6 @@ func TestPastyWithTextClipboard(t *testing.T) {
 	if !strings.Contains(string(clippyOutput), "Copied content from stream using smart detection") {
 		t.Fatalf("Clippy should have copied text content, got: %s", clippyOutput)
 	}
-
-	// Small delay to ensure clipboard operation completes
-	time.Sleep(100 * time.Millisecond)
 
 	// Now test pasty
 	cmd := exec.Command("./pasty_test", "-v")
@@ -185,11 +182,20 @@ func TestPastyWithFileClipboard(t *testing.T) {
 		t.Fatalf("Clippy should have copied file reference, got: %s", clippyOutput)
 	}
 
-	// Test pasty listing files
-	cmd := exec.Command("./pasty_test", "-v")
+	// Test pasty with no destination, which pastes into the working directory
+	pasty, err := filepath.Abs("pasty_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workDir := t.TempDir()
+	cmd := exec.Command(pasty, "-v")
+	cmd.Dir = workDir
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("pasty with file clipboard failed: %v\nOutput: %s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(workDir, "minimal.png")); err != nil {
+		t.Fatalf("File should have been copied to the working directory; %s", pasteContext(workDir, output))
 	}
 
 	outputStr := string(output)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/neilberkman/clippy/internal/testenv"
 	"github.com/neilberkman/clippy/pkg/clipboard"
 )
 
@@ -24,10 +25,13 @@ func TestMain(m *testing.M) {
 		panic("Failed to build test binary: " + err.Error())
 	}
 
+	restore := testenv.Isolate()
+
 	// Run tests
 	code := m.Run()
 
 	// Cleanup
+	restore()
 	_ = os.Remove("clippy_test")
 
 	os.Exit(code)

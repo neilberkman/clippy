@@ -12,6 +12,36 @@ package clipboard
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdlib.h>
+
+#define CLIPPY_PASTEBOARD_ENV "CLIPPY_PASTEBOARD"
+
+// The pasteboard named by CLIPPY_PASTEBOARD_ENV, or nil when it is unset.
+static NSPasteboard *namedPasteboard(void) {
+    const char *value = getenv(CLIPPY_PASTEBOARD_ENV);
+    if (value == NULL || value[0] == '\0') {
+        return nil;
+    }
+    NSString *name = [NSString stringWithUTF8String:value];
+    if (name == nil) {
+        return nil;
+    }
+    return [NSPasteboard pasteboardWithName:name];
+}
+
+// The pasteboard every function below reads and writes: the system clipboard,
+// unless CLIPPY_PASTEBOARD_ENV names another one.
+static NSPasteboard *activePasteboard(void) {
+    NSPasteboard *named = namedPasteboard();
+    return named != nil ? named : [NSPasteboard generalPasteboard];
+}
+
+void releaseNamedPasteboard(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication]; // Initialize the app context
+        [namedPasteboard() releaseGlobally];
+    }
+}
 
 // Helper function to wait for pasteboard to complete write operation
 static int waitForPasteboardChange(NSPasteboard *pasteboard, NSInteger initialChangeCount) {
@@ -57,7 +87,7 @@ int copyFiles(const char **paths, int count) {
             [items addObject:item];
         }
 
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
 
         // Get the current changeCount before operation
         NSInteger initialChangeCount = [pasteboard changeCount];
@@ -96,7 +126,7 @@ int copyText(const char *text) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
         NSString *nsText = [NSString stringWithUTF8String:text];
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
 
         // Get the current changeCount before operation
         NSInteger initialChangeCount = [pasteboard changeCount];
@@ -145,7 +175,7 @@ int copyRichText(const void *htmlBytes, size_t htmlLength,
             return -1; // Failed to prepare a representation
         }
 
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSInteger initialChangeCount = [pasteboard changeCount];
 
         [pasteboard clearContents];
@@ -183,7 +213,7 @@ int copyTeamsRichText(const void *htmlBytes, size_t htmlLength,
             return -1;
         }
 
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSInteger initialChangeCount = [pasteboard changeCount];
 
         [pasteboard clearContents];
@@ -231,7 +261,7 @@ int copyCustomDataWithText(const char *typeIdentifier,
             return -1; // Failed to prepare a representation
         }
 
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSInteger initialChangeCount = [pasteboard changeCount];
 
         [pasteboard clearContents];
@@ -253,7 +283,7 @@ int copyTextWithType(const char *text, const char *typeIdentifier) {
         [NSApplication sharedApplication]; // Initialize the app context
         NSString *nsText = [NSString stringWithUTF8String:text];
         NSString *nsType = [NSString stringWithUTF8String:typeIdentifier];
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
 
         // Get the current changeCount before operation
         NSInteger initialChangeCount = [pasteboard changeCount];
@@ -286,7 +316,7 @@ int copyTextWithType(const char *text, const char *typeIdentifier) {
 char** getClipboardFiles(int *count, bool reuseCopiedFiles) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
 
         NSArray<NSURL *> *files = nil;
         if (reuseCopiedFiles) {
@@ -320,7 +350,7 @@ char** getClipboardFiles(int *count, bool reuseCopiedFiles) {
 char* getClipboardText() {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSString *text = [pasteboard stringForType:NSPasteboardTypeString];
 
         if (text == nil) return NULL;
@@ -348,7 +378,7 @@ void freeString(char *str) {
 int clearClipboard() {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
 
         // Get the current changeCount before operation
         NSInteger initialChangeCount = [pasteboard changeCount];
@@ -408,7 +438,7 @@ char* getUTIForFile(const char* path) {
 char** getClipboardTypes(int *count) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSArray *types = [pasteboard types];
 
         *count = (int)[types count];
@@ -429,7 +459,7 @@ char** getClipboardTypes(int *count) {
 char* getClipboardDataForType(const char* type, int *length) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSString *typeString = [NSString stringWithUTF8String:type];
         NSData *data = [pasteboard dataForType:typeString];
 
@@ -449,7 +479,7 @@ char* getClipboardDataForType(const char* type, int *length) {
 int clipboardContainsType(const char* type) {
     @autoreleasepool {
         [NSApplication sharedApplication]; // Initialize the app context
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        NSPasteboard *pasteboard = activePasteboard();
         NSString *typeString = [NSString stringWithUTF8String:type];
         NSArray *types = [pasteboard types];
         return [types containsObject:typeString] ? 1 : 0;
@@ -583,6 +613,17 @@ import (
 	"fmt"
 	"unsafe"
 )
+
+// PasteboardEnv is the environment variable that points this package at a
+// named pasteboard in place of the system clipboard. The tests set it, so that
+// they neither read nor overwrite what the person running them has copied.
+const PasteboardEnv = C.CLIPPY_PASTEBOARD_ENV
+
+// ReleasePasteboard frees the pasteboard named by PasteboardEnv. It does
+// nothing when the system clipboard is in use.
+func ReleasePasteboard() {
+	C.releaseNamedPasteboard()
+}
 
 // CopyFile copies a single file reference to clipboard
 func CopyFile(path string) error {
