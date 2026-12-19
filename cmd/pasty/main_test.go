@@ -7,7 +7,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/neilberkman/clippy"
 )
+
+// pasteContext describes what pasty left behind, so a paste test that fails
+// without an error shows which paste path ran and what was on the clipboard.
+func pasteContext(dir string, output []byte) string {
+	var names []string
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	text, _ := clippy.GetText()
+	return "directory holds " + strings.Join(names, ", ") +
+		"\nclipboard files: " + strings.Join(clippy.GetFiles(), ", ") +
+		"\nclipboard text: " + text +
+		"\npasty output: " + string(output)
+}
 
 func TestMain(m *testing.M) {
 	// Build the pasty binary for testing
@@ -134,7 +151,7 @@ func TestPastyToFile(t *testing.T) {
 
 	// Check file was created
 	if _, err := os.Stat(outputFile); os.IsNotExist(err) {
-		t.Fatal("Output file should have been created")
+		t.Fatalf("Output file should have been created; %s", pasteContext(tempDir, output))
 	}
 
 	// Check file content
@@ -212,7 +229,7 @@ func TestPastyCopyFileToDirectory(t *testing.T) {
 	// Check file was copied
 	copiedFile := filepath.Join(tempDir, "test.pdf")
 	if _, err := os.Stat(copiedFile); os.IsNotExist(err) {
-		t.Fatal("File should have been copied to directory")
+		t.Fatalf("File should have been copied to directory; %s", pasteContext(tempDir, output))
 	}
 
 	// Check content matches
