@@ -4,6 +4,8 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-18
+
 ### Changed
 
 - **Every Markdown table pastes as a native Slack table** — `clippy md2slack` and `copy_slack` now make every pipe table outside lists and quotes a native Slack table, not only the first. 1.11.0 assumed Slack allows one table per message. Pasting two tables into Slack's channel and thread composers, both alone and between text, produced two native tables, and both kept their layout when sent. Slack's documented limits still apply: at most 100 rows and 20 columns per table, and 10,000 characters of cell text across all tables in a message.
