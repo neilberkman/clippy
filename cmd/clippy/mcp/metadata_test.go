@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -31,6 +32,9 @@ func TestDefaultServerMetadataLoads(t *testing.T) {
 	}
 	if len(metadata.Tools) == 0 {
 		t.Fatalf("expected default tools")
+	}
+	if !strings.Contains(metadata.Instructions, "copy_slack") || !strings.Contains(metadata.Instructions, "native Slack tables") {
+		t.Fatalf("server instructions do not mention Slack tables: %q", metadata.Instructions)
 	}
 
 	toolMap := metadata.ToolMap()

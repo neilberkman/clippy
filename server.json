@@ -2,6 +2,7 @@
   "name": "io.github.neilberkman/clippy",
   "title": "Clippy - Smart macOS Clipboard Tool",
   "description": "Copy AI-generated content to the macOS clipboard, including Gmail-ready rich email drafts, text, code, files, and recent downloads.",
+  "instructions": "To put a message on the clipboard for Slack, write Markdown and call copy_slack. Pipe tables paste as native Slack tables, and fenced code as code blocks.",
   "vendor": "neilberkman",
   "sourceUrl": "https://github.com/neilberkman/clippy",
   "licenseUrl": "https://github.com/neilberkman/clippy/blob/main/LICENSE",

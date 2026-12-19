@@ -188,6 +188,7 @@ func StartServerWithOptions(opts ServerOptions) error {
 	s := server.NewMCPServer(
 		"Clippy MCP Server",
 		common.Version,
+		server.WithInstructions(metadata.Instructions),
 	)
 
 	// Create agent clipboard buffer (persists for the session)

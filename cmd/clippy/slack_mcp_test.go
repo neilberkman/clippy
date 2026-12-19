@@ -30,8 +30,12 @@ func TestCopySlackMCPNativeTables(t *testing.T) {
 	var initialize mcp.InitializeRequest
 	initialize.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initialize.Params.ClientInfo = mcp.Implementation{Name: "clippy-test", Version: "1"}
-	if _, err := client.Initialize(ctx, initialize); err != nil {
+	initialized, err := client.Initialize(ctx, initialize)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if initialized.Instructions != metadata.Instructions {
+		t.Errorf("initialize instructions = %q, want %q", initialized.Instructions, metadata.Instructions)
 	}
 
 	tools, err := client.ListTools(ctx, mcp.ListToolsRequest{})

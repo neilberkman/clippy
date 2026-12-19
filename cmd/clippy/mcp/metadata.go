@@ -18,11 +18,13 @@ type ServerOptions struct {
 	StrictMetadata bool
 }
 
-// ServerMetadata describes the MCP server's tools, prompts, and examples.
+// ServerMetadata describes the MCP server's instructions, tools, prompts, and
+// examples.
 type ServerMetadata struct {
-	Tools    []ToolSpec
-	Prompts  []PromptSpec
-	Examples []ExampleSpec
+	Instructions string
+	Tools        []ToolSpec
+	Prompts      []PromptSpec
+	Examples     []ExampleSpec
 }
 
 // ToolSpec describes a tool and its parameters.
@@ -61,9 +63,10 @@ type ExampleSpec struct {
 }
 
 type serverJSON struct {
-	Tools    []serverTool  `json:"tools"`
-	Prompts  []PromptSpec  `json:"prompts"`
-	Examples []ExampleSpec `json:"examples"`
+	Instructions string        `json:"instructions"`
+	Tools        []serverTool  `json:"tools"`
+	Prompts      []PromptSpec  `json:"prompts"`
+	Examples     []ExampleSpec `json:"examples"`
 }
 
 type serverTool struct {
@@ -95,6 +98,9 @@ func loadServerMetadataFromJSON(data []byte) (ServerMetadata, error) {
 	var payload serverJSON
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return ServerMetadata{}, fmt.Errorf("parse default server metadata: %w", err)
+	}
+	if strings.TrimSpace(payload.Instructions) == "" {
+		return ServerMetadata{}, fmt.Errorf("default server metadata is missing instructions")
 	}
 	if len(payload.Tools) == 0 {
 		return ServerMetadata{}, fmt.Errorf("default server metadata is missing tools")
@@ -140,9 +146,10 @@ func loadServerMetadataFromJSON(data []byte) (ServerMetadata, error) {
 	}
 
 	return ServerMetadata{
-		Tools:    tools,
-		Prompts:  payload.Prompts,
-		Examples: payload.Examples,
+		Instructions: payload.Instructions,
+		Tools:        tools,
+		Prompts:      payload.Prompts,
+		Examples:     payload.Examples,
 	}, nil
 }
 
