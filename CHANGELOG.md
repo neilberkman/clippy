@@ -4,6 +4,8 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-18
+
 ### Added
 
 - The MCP server sends instructions telling agents to write Markdown and call `copy_slack` for Slack, where pipe tables paste as native Slack tables and fenced code as code blocks. Clients that defer MCP tools, such as Claude Code, show an agent only the tool's name until the tool is loaded, so an agent drafting a Slack message did not know tables paste natively until it had already chosen `copy_slack`. Server instructions are shown from the start of a session.
