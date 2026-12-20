@@ -2,17 +2,19 @@ module github.com/neilberkman/clippy
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
-	github.com/charmbracelet/bubbletea v1.3.10
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/bubbletea v1.3.11
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/gabriel-vasile/mimetype v1.4.16
-	github.com/mark3labs/mcp-go v1.5.0
+	github.com/gabriel-vasile/mimetype v1.4.17
+	github.com/mark3labs/mcp-go v1.10.0
 	github.com/neilberkman/mimedescription v1.0.0
 	github.com/olebedev/when v1.1.0
 	github.com/spf13/cobra v1.10.2
-	github.com/yuin/goldmark v1.8.7
-	golang.org/x/image v0.48.0
+	github.com/yuin/goldmark v1.8.8
+	golang.org/x/image v0.49.0
 )
 
 require (
@@ -42,6 +44,7 @@ require (
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/xo/terminfo v1.3.1 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
+	golang.org/x/time v0.14.0 // indirect
 )
