@@ -4,6 +4,13 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.12.3] - 2026-12-20
+
+### Changed
+
+- **GitHub release builds use Go 1.26.12** ([#46](https://github.com/neilberkman/clippy/pull/46)) — they were built with Go 1.26.0, and `govulncheck` found 10 known vulnerabilities in the parts of its standard library that clippy calls. It now finds none. Building from source still requires Go 1.26 or later. Homebrew builds clippy with its own, newer Go
+- **mcp-go v1.10.0**, upgraded from v1.5.0, with bubbletea v1.3.11, lipgloss v1.1.1, goldmark v1.8.8, mimetype v1.4.17 and golang.org/x/image v0.49.0 ([#46](https://github.com/neilberkman/clippy/pull/46))
+
 ## [1.12.2] - 2026-12-18
 
 ### Fixed
