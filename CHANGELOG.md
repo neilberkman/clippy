@@ -4,6 +4,8 @@ Notable changes to clippy.
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-20
+
 ### Added
 
 - **Headings, dividers and code languages paste as native Slack formatting** — `clippy md2slack` and `copy_slack` now write Markdown headings as Slack headings, `---` as a Slack divider, and the language after a code fence (```` ```go ````) with the code block. Slack's message composer has no buttons for these, but it can show them. `#` gives a large heading, and `##` through `######` a smaller one. Headings inside lists and quotes stay bold text. Composers that read only the older Delta format still get bold headings and a `────` line for each divider. The formatting report counts `headings`, `dividers` and `code_languages`
