@@ -14,9 +14,10 @@ import (
 // is Quill Delta JSON, the format Slack's own editor puts on the clipboard
 // under the slack/texty MIME type; pasting it reconstructs native formatting
 // rather than round-tripping through HTML. BlockKit is set only when the
-// message carries native tables: it is the same message as a Block Kit
-// array, which Slack writes under slack/block-kit when copying a message
-// that is not all rich text, and which its composer turns back into tables.
+// message carries native tables, headings, dividers or fenced code with a
+// language: it is the same message as a Block Kit array, which Slack writes
+// under slack/block-kit when copying a message that is not all rich text,
+// and which its composer reads before the Delta.
 // PlainText is the fallback every other target receives.
 type SlackMessage struct {
 	Delta      string
@@ -28,14 +29,23 @@ type SlackMessage struct {
 
 // SlackFormatting describes the generated document, not the result of a paste.
 // Tables counts every Markdown table; NativeTables counts those sent as a
-// Slack table block rather than as text rows.
+// Slack table block rather than as text rows. CodeLanguages counts code
+// blocks fenced with a language.
 type SlackFormatting struct {
 	CodeBlocks      int `json:"code_blocks"`
 	CodeLines       int `json:"code_lines"`
+	CodeLanguages   int `json:"code_languages"`
 	InlineCodeSpans int `json:"inline_code_spans"`
+	Headings        int `json:"headings"`
+	Dividers        int `json:"dividers"`
 	Tables          int `json:"tables"`
 	NativeTables    int `json:"native_tables"`
 }
+
+const (
+	slackDividerAttr  = "clippy-divider"
+	slackLanguageAttr = "clippy-language"
+)
 
 // SlackWarning identifies Markdown that may lose the author's intended layout.
 // Table is the 1-based position of the table a warning is about, counting
@@ -63,8 +73,10 @@ type slackOp struct {
 // (header, list, blockquote, code-block, indent) attach to the newline that
 // *terminates* the line they describe.
 //
-// Slack's composer has no image or horizontal-rule construct, so those are
-// flattened to text that still carries their meaning rather than dropped.
+// Images become links. Headings, horizontal rules and code fence languages
+// become rich_text_header, rich_text_divider and a preformatted block's
+// language in the Block Kit representation; the Delta keeps bold headings
+// and a divider line for composers that read only the Delta.
 // Every table outside lists and quotes and within Slack's limits becomes a
 // Slack table, and the Delta keeps it as text rows for composers that cannot
 // place a table among other content.
@@ -85,9 +97,10 @@ func MarkdownToSlack(source string) (*SlackMessage, error) {
 	}
 
 	var blockKit string
-	if len(native) > 0 {
+	richBlocks := renderer.formatting.Headings + renderer.formatting.Dividers + renderer.formatting.CodeLanguages
+	if len(native) > 0 || richBlocks > 0 {
 		blocks := renderer.blockKit()
-		if len(blocks) > 1 {
+		if len(native) > 0 && len(blocks) > 1 {
 			renderer.warnings = append(renderer.warnings, slackInlineSupportWarning(native, len(renderer.tables)))
 		}
 		encoded, err := json.Marshal(blocks)
@@ -99,7 +112,7 @@ func MarkdownToSlack(source string) (*SlackMessage, error) {
 
 	renderer.trimTrailingBlankLines()
 
-	delta, err := json.Marshal(map[string]any{"ops": mergeSlackOps(renderer.ops)})
+	delta, err := json.Marshal(map[string]any{"ops": mergeSlackOps(deltaOps(renderer.ops))})
 	if err != nil {
 		return nil, fmt.Errorf("encode Slack delta: %w", err)
 	}
@@ -187,12 +200,13 @@ func (r *slackRenderer) renderBlock(node ast.Node, blockAttrs map[string]any, li
 		// here and carries the real structure to any editor that honours it.
 		r.renderInlineChildren(n, withAttr(nil, "bold", true), blockAttrs, listDepth)
 		r.pushNewline(withAttr(blockAttrs, "header", n.Level))
+		r.formatting.Headings++
 
 	case *ast.CodeBlock:
-		r.renderCodeLines(n.Lines().Value(r.source), blockAttrs)
+		r.renderCodeLines(n.Lines().Value(r.source), blockAttrs, "")
 
 	case *ast.FencedCodeBlock:
-		r.renderCodeLines(n.Lines().Value(r.source), blockAttrs)
+		r.renderCodeLines(n.Lines().Value(r.source), blockAttrs, string(n.Language(r.source)))
 
 	case *ast.List:
 		r.renderList(n, blockAttrs, listDepth)
@@ -201,9 +215,10 @@ func (r *slackRenderer) renderBlock(node ast.Node, blockAttrs map[string]any, li
 		r.renderBlockChildren(n, withAttr(blockAttrs, "blockquote", true), listDepth)
 
 	case *ast.ThematicBreak:
-		// Slack has no rule element; a divider line keeps the visual break.
+		// The Delta has no rule element; a divider line keeps the visual break.
 		r.pushInsert("────────", nil)
-		r.pushNewline(blockAttrs)
+		r.pushNewline(withAttr(blockAttrs, slackDividerAttr, true))
+		r.formatting.Dividers++
 
 	case *ast.HTMLBlock:
 		for _, line := range splitLines(string(htmlBlockValue(n, r.source))) {
@@ -228,7 +243,7 @@ func (r *slackRenderer) renderBlock(node ast.Node, blockAttrs map[string]any, li
 
 // renderCodeLines emits one Quill line per source line, each terminated by a
 // code-block newline — Quill marks code blocks line by line.
-func (r *slackRenderer) renderCodeLines(value []byte, blockAttrs map[string]any) {
+func (r *slackRenderer) renderCodeLines(value []byte, blockAttrs map[string]any, language string) {
 	lines := splitLines(string(value))
 	if len(lines) == 0 {
 		return
@@ -238,6 +253,10 @@ func (r *slackRenderer) renderCodeLines(value []byte, blockAttrs map[string]any)
 	}
 	r.formatting.CodeLines += len(lines)
 	codeAttrs := withAttr(blockAttrs, "code-block", true)
+	if language != "" {
+		codeAttrs[slackLanguageAttr] = language
+		r.formatting.CodeLanguages++
+	}
 	for _, line := range lines {
 		r.pushInsert(line, nil)
 		r.pushNewline(codeAttrs)
@@ -419,6 +438,20 @@ func mergeSlackOps(ops []slackOp) []slackOp {
 		return []slackOp{{Insert: "\n"}}
 	}
 	return merged
+}
+
+func deltaOps(ops []slackOp) []slackOp {
+	out := make([]slackOp, len(ops))
+	for i, op := range ops {
+		attrs := copyAttrs(op.Attributes)
+		delete(attrs, slackDividerAttr)
+		delete(attrs, slackLanguageAttr)
+		if len(attrs) == 0 {
+			attrs = nil
+		}
+		out[i] = slackOp{Insert: op.Insert, Attributes: attrs}
+	}
+	return out
 }
 
 func copyAttrs(attrs map[string]any) map[string]any {
