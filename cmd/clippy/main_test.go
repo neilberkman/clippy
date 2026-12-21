@@ -244,7 +244,7 @@ func TestMD2SlackPreviewAndChecks(t *testing.T) {
 		wantStdout []string
 		wantStderr []string
 	}{
-		{"preview", []string{"--preview"}, false, []string{"Preview only; clipboard unchanged.", "Generated 0 code blocks (0 lines), 0 inline code spans, 3 tables (2 native)", flattened, "Warning [table_needs_inline_support]: Tables 1 and 3"}, nil},
+		{"preview", []string{"--preview"}, false, []string{"Preview only; clipboard unchanged.", "Generated 0 code blocks (0 lines, 0 with a language), 0 inline code spans, 0 headings, 0 dividers, 3 tables (2 native)", flattened, "Warning [table_needs_inline_support]: Tables 1 and 3"}, nil},
 		{"preview with a passing check", []string{"--preview", "--expected-native-tables", "2", "--expected-code-blocks", "0"}, false, []string{"3 tables (2 native)"}, nil},
 		{"failing check", []string{"--expected-native-tables", "3"}, true, nil, []string{flattened, "Error: expected 3 native tables, rendered 2; clipboard unchanged."}},
 	} {

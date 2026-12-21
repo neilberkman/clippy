@@ -421,9 +421,15 @@ func newMD2SlackCommand() *cobra.Command {
 Reads the named file, piped stdin, or the current clipboard contents.
 
 Pasting into a Slack composer produces native formatting — bold, italic,
-strikethrough, inline code, code blocks, bulleted and numbered lists, block
-quotes, links, and tables — because the clipboard carries the same message
-format Slack itself writes when you copy a message.
+strikethrough, inline code, code blocks with their language, headings,
+dividers, bulleted and numbered lists, block quotes, links, and tables —
+because the clipboard carries the same message format Slack itself writes
+when you copy a message.
+
+A # heading pastes as a large Slack heading, and ## through ###### as a
+smaller one. A --- line pastes as a Slack divider. Name the
+language after the opening fence (` + "```go" + `) and the code block keeps it.
+Headings inside lists and quotes stay bold text.
 
 A Markdown pipe table becomes a native Slack table. Every table outside lists
 and quotes becomes one, as long as it has at most 100 rows and 20 columns and
@@ -435,10 +441,11 @@ tables among other content as text rows (warning table_needs_inline_support);
 there, copy each table as a separate message.
 
 Use fenced code blocks for code, logs, and other monospace text, with each
-fence on its own line; indentation inside a fence is preserved. Slack has no
-image or horizontal-rule construct: images become links, and rules become a
-divider line. Applications that do not understand the Slack format receive
-plain text. Use CommonMark/GFM syntax, including **bold** and ~~strikethrough~~.
+fence on its own line; indentation inside a fence is preserved. Images become
+links. Slack composers that read only the older Delta format get bold headings
+and a ──── line for each divider. Applications that do not understand the
+Slack format receive plain text. Use CommonMark/GFM syntax, including **bold**
+and ~~strikethrough~~.
 
 --preview prints the formatting counts and warnings without changing the
 clipboard. --expected-native-tables and --expected-code-blocks fail without
@@ -477,7 +484,7 @@ Examples:
 					printf("Preview only; clipboard unchanged.\n")
 				}
 				if preview || verbose {
-					printf("Generated %d code blocks (%d lines), %d inline code spans, %d tables (%d native); Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.InlineCodeSpans, report.Formatting.Tables, report.Formatting.NativeTables)
+					printf("Generated %d code blocks (%d lines, %d with a language), %d inline code spans, %d headings, %d dividers, %d tables (%d native); Slack paste not verified\n", report.Formatting.CodeBlocks, report.Formatting.CodeLines, report.Formatting.CodeLanguages, report.Formatting.InlineCodeSpans, report.Formatting.Headings, report.Formatting.Dividers, report.Formatting.Tables, report.Formatting.NativeTables)
 				}
 				for _, warning := range report.Warnings {
 					printf("Warning [%s]: %s\n", warning.Code, warning.Message)

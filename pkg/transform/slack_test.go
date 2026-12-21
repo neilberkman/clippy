@@ -262,8 +262,10 @@ func TestSlackFormattingDiagnostics(t *testing.T) {
 	}{
 		{"plain fence", "Before\n\n```\na  b\nc  d\n```\n\nAfter", SlackFormatting{CodeBlocks: 1, CodeLines: 2}, ""},
 		{"indented rows", "Before\n\n```\n  a  b\n  c  d\n```\n\nAfter", SlackFormatting{CodeBlocks: 1, CodeLines: 2}, ""},
-		{"four-backtick fence with literal fences", "````md\n```\n| a | b |\n```\n````", SlackFormatting{CodeBlocks: 1, CodeLines: 3}, ""},
-		{"tilde fence", "~~~go\ncode\n~~~", SlackFormatting{CodeBlocks: 1, CodeLines: 1}, ""},
+		{"four-backtick fence with literal fences", "````md\n```\n| a | b |\n```\n````", SlackFormatting{CodeBlocks: 1, CodeLines: 3, CodeLanguages: 1}, ""},
+		{"tilde fence", "~~~go\ncode\n~~~", SlackFormatting{CodeBlocks: 1, CodeLines: 1, CodeLanguages: 1}, ""},
+		{"headings", "# One\n\ntext\n\n### Three", SlackFormatting{Headings: 2}, ""},
+		{"dividers", "above\n\n---\n\nmiddle\n\n***\n\nbelow", SlackFormatting{Dividers: 2}, ""},
 		{"indented code", "Before\n\n    code\n", SlackFormatting{CodeBlocks: 1, CodeLines: 1}, ""},
 		{"blank code line", "```\nfirst\n\nlast\n```", SlackFormatting{CodeBlocks: 1, CodeLines: 3}, ""},
 		{"separate blocks", "```\none\n```\n\n```\ntwo\n```", SlackFormatting{CodeBlocks: 2, CodeLines: 2}, ""},
@@ -571,5 +573,80 @@ func TestSlackWithoutTableHasNoBlockKit(t *testing.T) {
 	message, _ := renderSlackBlocks(t, "**bold**\n\n- item\n\n```\ncode\n```")
 	if message.BlockKit != "" {
 		t.Errorf("block kit = %s", message.BlockKit)
+	}
+}
+
+func TestSlackHeadingsDividersAndCodeLanguagesBecomeBlocks(t *testing.T) {
+	message, blocks := renderSlackBlocks(t, "# Title with `code`\n\nIntro **bold**.\n\n---\n\n#### Deep\n\n```go\nfmt.Println(1)\n```\n\n```\nplain\n```")
+	if len(message.Warnings) != 0 {
+		t.Errorf("warnings = %s", jsonOf(t, message.Warnings))
+	}
+	if len(blocks) != 1 || blocks[0]["type"] != "rich_text" {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+	want := `[` +
+		`{"elements":[{"text":"Title with ","type":"text"},{"style":{"code":true},"text":"code","type":"text"}],"level":1,"type":"rich_text_header"},` +
+		`{"elements":[{"text":"Intro ","type":"text"},{"style":{"bold":true},"text":"bold","type":"text"},{"text":".\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"type":"rich_text_divider"},` +
+		`{"elements":[{"text":"Deep","type":"text"}],"level":3,"type":"rich_text_header"},` +
+		`{"elements":[{"text":"fmt.Println(1)","type":"text"}],"language":"go","type":"rich_text_preformatted"},` +
+		`{"elements":[{"text":"\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"elements":[{"text":"plain","type":"text"}],"type":"rich_text_preformatted"}` +
+		`]`
+	if got := jsonOf(t, blocks[0]["elements"]); got != want {
+		t.Errorf("elements =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestSlackDeltaKeepsFallbacksWithoutInternalAttributes(t *testing.T) {
+	message, err := MarkdownToSlack("## Title\n\n---\n\n```go\nx\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(message.Delta, "clippy-") {
+		t.Errorf("delta carries internal attributes: %s", message.Delta)
+	}
+	ops := decodeOps(t, message.Delta)
+	if got := attrOf(t, ops, "Title", "bold"); got != true {
+		t.Errorf("heading not bold in delta: %v", got)
+	}
+	var text strings.Builder
+	for _, op := range ops {
+		text.WriteString(op.Insert)
+	}
+	if !strings.Contains(text.String(), "────────") {
+		t.Errorf("no divider line in %q", text.String())
+	}
+	if got := attrOf(t, ops, "\n", "code-block"); got != nil && got != true {
+		t.Errorf("code-block attribute = %v", got)
+	}
+}
+
+func TestSlackHeadingInListOrQuoteStaysInIt(t *testing.T) {
+	_, blocks := renderSlackBlocks(t, "- # in list\n\n> # in quote\n\n# top")
+	want := `[` +
+		`{"elements":[{"elements":[{"style":{"bold":true},"text":"in list","type":"text"}],"type":"rich_text_section"}],"indent":0,"style":"bullet","type":"rich_text_list"},` +
+		`{"elements":[{"text":"\n","type":"text"}],"type":"rich_text_section"},` +
+		`{"elements":[{"style":{"bold":true},"text":"in quote","type":"text"}],"type":"rich_text_quote"},` +
+		`{"elements":[{"text":"top","type":"text"}],"level":1,"type":"rich_text_header"}` +
+		`]`
+	if len(blocks) != 1 {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+	if got := jsonOf(t, blocks[0]["elements"]); got != want {
+		t.Errorf("elements =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestSlackHeadingBesideTable(t *testing.T) {
+	message, blocks := renderSlackBlocks(t, "## Readings\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+	if len(blocks) != 2 || blocks[1]["type"] != "table" {
+		t.Fatalf("blocks = %s", jsonOf(t, blocks))
+	}
+	if got := jsonOf(t, blocks[0]["elements"]); got != `[{"elements":[{"text":"Readings","type":"text"}],"level":2,"type":"rich_text_header"}]` {
+		t.Errorf("heading = %s", got)
+	}
+	if message.Formatting.Headings != 1 || message.Formatting.NativeTables != 1 {
+		t.Errorf("formatting = %+v", message.Formatting)
 	}
 }

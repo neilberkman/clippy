@@ -186,9 +186,23 @@ func (l slackLine) kind() string {
 		return "list"
 	case l.attrs["blockquote"] == true:
 		return "quote"
+	case l.attrs[slackDividerAttr] == true:
+		return "divider"
+	case l.attrs["header"] != nil:
+		return "header"
 	default:
 		return "text"
 	}
+}
+
+func (l slackLine) language() string {
+	language, _ := l.attrs[slackLanguageAttr].(string)
+	return language
+}
+
+func (l slackLine) standalone() bool {
+	kind := l.kind()
+	return kind == "header" || kind == "divider"
 }
 
 func (l slackLine) blank() bool {
@@ -236,16 +250,21 @@ func slackRichTextElements(ops []slackOp) []map[string]any {
 	for len(lines) > 0 && lines[len(lines)-1].blank() {
 		lines = lines[:len(lines)-1]
 	}
+	lines = dropBlankLinesAroundStandalone(lines)
 
 	var elements []map[string]any
 	for i := 0; i < len(lines); {
-		kind, border := lines[i].kind(), lines[i].border()
+		kind, border, language := lines[i].kind(), lines[i].border(), lines[i].language()
 		j := i + 1
-		for j < len(lines) && lines[j].kind() == kind && lines[j].border() == border {
+		for !lines[i].standalone() && j < len(lines) && lines[j].kind() == kind && lines[j].border() == border && lines[j].language() == language {
 			j++
 		}
 		group := lines[i:j]
 		switch kind {
+		case "header":
+			elements = append(elements, slackHeader(group[0]))
+		case "divider":
+			elements = append(elements, map[string]any{"type": "rich_text_divider"})
 		case "code":
 			elements = append(elements, slackPreformatted(group, border))
 		case "list":
@@ -284,10 +303,38 @@ func slackPreformatted(lines []slackLine, border int) map[string]any {
 		"type":     "rich_text_preformatted",
 		"elements": []map[string]any{{"type": "text", "text": strings.Join(texts, "\n")}},
 	}
+	if language := lines[0].language(); language != "" {
+		element["language"] = language
+	}
 	if border > 0 {
 		element["border"] = border
 	}
 	return element
+}
+
+const slackMaxHeaderLevel = 3
+
+func slackHeader(line slackLine) map[string]any {
+	level, _ := line.attrs["header"].(int)
+	level = min(max(level, 1), slackMaxHeaderLevel)
+	inserts := make([]slackOp, len(line.inserts))
+	for i, op := range line.inserts {
+		attrs := copyAttrs(op.Attributes)
+		delete(attrs, "bold")
+		inserts[i] = slackOp{Insert: op.Insert, Attributes: attrs}
+	}
+	return map[string]any{"type": "rich_text_header", "level": level, "elements": slackInlineElements(inserts)}
+}
+
+func dropBlankLinesAroundStandalone(lines []slackLine) []slackLine {
+	kept := make([]slackLine, 0, len(lines))
+	for i, line := range lines {
+		if line.blank() && ((i > 0 && lines[i-1].standalone()) || (i+1 < len(lines) && lines[i+1].standalone())) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return kept
 }
 
 func slackLists(lines []slackLine, border int) []map[string]any {

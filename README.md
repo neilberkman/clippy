@@ -147,8 +147,13 @@ clippy md2slack --preview notes.md   # report counts and warnings, copy nothing
 Slack's composer stores messages as a Quill Delta document and puts that same
 document on the clipboard when you copy from it. `md2slack` writes exactly that
 format, so a normal Command-V produces bold, italic, strikethrough, inline
-code, code blocks, block quotes, headings, links, and bulleted or numbered
-lists (including nesting) — as though the message had been typed in Slack.
+code, code blocks, block quotes, links, and bulleted or numbered lists
+(including nesting) — as though the message had been typed in Slack.
+
+Some of Slack's formatting has no button in its composer, and `md2slack`
+writes it too. A `#` heading pastes as a large Slack heading, and `##`
+through `######` as a smaller one. A `---` line pastes as a Slack divider. A language named after the opening fence (```` ```go ````) stays with
+the code block. Headings inside lists and quotes stay bold text.
 
 Markdown pipe tables become native Slack tables:
 
@@ -172,9 +177,9 @@ pasted table only when it is the whole message, and paste tables among other
 content as text rows (`table_needs_inline_support` warning); there, copy each
 table as a separate message.
 
-Slack has no image or horizontal-rule construct, so images become links and
-rules become a divider line. Anything that does not understand the Slack
-format receives plain text.
+Images become links. Slack composers that read only the older Delta format get
+bold headings and a `────` line for each divider. Anything that does not
+understand the Slack format receives plain text.
 
 Use fenced code blocks for code, logs, and other monospace text. Put both
 fences on their own lines, with real line breaks between the lines:
